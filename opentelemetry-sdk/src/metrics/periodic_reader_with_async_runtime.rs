@@ -449,20 +449,14 @@ impl<E: PushMetricExporter> MetricReader for PeriodicReader<E> {
     }
 }
 
-#[cfg(all(
-    test,
-    feature = "testing",
-    any(feature = "rt-tokio", feature = "rt-tokio-current-thread")
-))]
+#[cfg(all(test, feature = "testing", feature = "rt-tokio"))]
 mod tests {
     use super::PeriodicReader;
     use crate::error::{OTelSdkError, OTelSdkResult};
     use crate::metrics::data::{AggregatedMetrics, MetricData};
     use crate::metrics::exporter::PushMetricExporter;
-    #[cfg(feature = "rt-tokio")]
     use crate::metrics::reader::MetricReader;
     use crate::metrics::Temporality;
-    #[cfg(feature = "rt-tokio")]
     use crate::Resource;
     use crate::{
         metrics::data::ResourceMetrics, metrics::InMemoryMetricExporter, metrics::SdkMeterProvider,
@@ -473,7 +467,6 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    #[cfg(feature = "rt-tokio")]
     fn zero_interval_uses_default_and_zero_timeout_means_no_timeout() {
         temp_env::with_vars(
             [
@@ -490,52 +483,26 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "rt-tokio-current-thread")]
-    fn collection_triggered_by_interval_tokio_current() {
-        collection_triggered_by_interval_helper(runtime::TokioCurrentThread);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    #[cfg(feature = "rt-tokio")]
-    async fn collection_triggered_by_interval_from_tokio_multi_one_thread_on_runtime_tokio() {
-        collection_triggered_by_interval_helper(runtime::Tokio);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[cfg(feature = "rt-tokio")]
-    async fn collection_triggered_by_interval_from_tokio_multi_two_thread_on_runtime_tokio() {
+    fn collection_triggered_by_interval_tokio() {
         collection_triggered_by_interval_helper(runtime::Tokio);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    #[cfg(feature = "rt-tokio-current-thread")]
-    async fn collection_triggered_by_interval_from_tokio_multi_one_thread_on_runtime_tokio_current()
-    {
-        collection_triggered_by_interval_helper(runtime::TokioCurrentThread);
+    async fn collection_triggered_by_interval_from_tokio_multi_one_thread() {
+        collection_triggered_by_interval_helper(runtime::Tokio);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[cfg(feature = "rt-tokio-current-thread")]
-    async fn collection_triggered_by_interval_from_tokio_multi_two_thread_on_runtime_tokio_current()
-    {
-        collection_triggered_by_interval_helper(runtime::TokioCurrentThread);
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    #[ignore = "See issue https://github.com/open-telemetry/opentelemetry-rust/issues/2056"]
-    #[cfg(feature = "rt-tokio")]
-    async fn collection_triggered_by_interval_from_tokio_current_on_runtime_tokio() {
+    async fn collection_triggered_by_interval_from_tokio_multi_two_thread() {
         collection_triggered_by_interval_helper(runtime::Tokio);
     }
 
     #[tokio::test(flavor = "current_thread")]
-    #[cfg(feature = "rt-tokio-current-thread")]
-    async fn collection_triggered_by_interval_from_tokio_current_on_runtime_tokio_current() {
-        collection_triggered_by_interval_helper(runtime::TokioCurrentThread);
+    async fn collection_triggered_by_interval_from_tokio_current_thread() {
+        collection_triggered_by_interval_helper(runtime::Tokio);
     }
 
     #[test]
-    #[cfg(feature = "rt-tokio")]
     fn unregistered_collect() {
         // Arrange
         let exporter = InMemoryMetricExporter::default();
@@ -555,7 +522,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "rt-tokio")]
     fn first_collection_happens_after_one_interval() {
         use std::future::Future;
         use std::sync::{Arc, Mutex};
@@ -656,7 +622,6 @@ mod tests {
             .recv()
             .expect("message should be available in channel, indicating a collection occurred");
     }
-
     #[derive(Debug, Default)]
     struct TokioMetricExporter {
         inner: InMemoryMetricExporter,
@@ -706,7 +671,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[cfg(feature = "rt-tokio")]
     async fn test_periodic_reader_tokio_multithread_explicit_flush_and_shutdown() {
         if crate::testing::run_in_subprocess() {
             return;
@@ -733,7 +697,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    #[cfg(feature = "rt-tokio-current-thread")]
     async fn test_periodic_reader_tokio_current_thread_runtime() {
         if crate::testing::run_in_subprocess() {
             return;
@@ -741,7 +704,7 @@ mod tests {
 
         let exporter = TokioMetricExporter::default();
         let exported_metrics = exporter.inner.clone();
-        let reader = PeriodicReader::builder(exporter, runtime::TokioCurrentThread)
+        let reader = PeriodicReader::builder(exporter, runtime::Tokio)
             .with_interval(Duration::from_secs(3600))
             .build();
         let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
@@ -757,5 +720,16 @@ mod tests {
         counter.add(2, &[]);
         meter_provider.shutdown().expect("shutdown should succeed");
         assert_exported_counter_values(&exported_metrics, &[1, 3]);
+    }
+
+    /// Regression test for https://github.com/open-telemetry/opentelemetry-rust/issues/2802
+    #[tokio::test]
+    async fn shutdown_does_not_deadlock_on_current_thread_tokio_runtime() {
+        let exporter = InMemoryMetricExporter::default();
+        let reader = PeriodicReader::builder(exporter.clone(), runtime::Tokio)
+            .with_interval(std::time::Duration::from_secs(10))
+            .build();
+        let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
+        meter_provider.shutdown().expect("shutdown should succeed");
     }
 }
