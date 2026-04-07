@@ -36,6 +36,8 @@ rand = { version = "0.9", default-features = false }
 rapidhash = "4"
 rustc-hash = "2"
 reqwest = { version = "0.13.1", default-features = false }
+rustix = { version = "1.1.4", default-features = false }
+serial_test = "3"
 serde = { version = "1.0", default-features = false }
 serde_json = "1.0"
 temp-env = "0.3.6"
