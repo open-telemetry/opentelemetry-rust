@@ -40,3 +40,6 @@ pub mod transform;
 /// Contains the bytes of the file descriptors generated for the proto files.
 #[cfg(feature = "file-descriptors")]
 pub static DESCRIPTORS: &[u8] = include_bytes!("proto/tonic/descriptors.bin");
+
+#[cfg(feature = "process-context")]
+pub mod process_context;
