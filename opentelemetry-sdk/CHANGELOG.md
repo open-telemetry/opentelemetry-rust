@@ -94,12 +94,14 @@
   (e.g. `SamplingDecision::RecordOnly`). It now drops them in `on_end`, matching
   `SimpleSpanProcessor` and the specification.
   ([#3812](https://github.com/open-telemetry/opentelemetry-rust/issues/3812))
-- Added `SdkLogRecord::set_attribute` and `SdkLogRecord::remove_attribute`, so a
+- Added `SdkLogRecord::set_attribute`, `SdkLogRecord::remove_attribute`, 
+  and `SdkLogRecord::retain_attributes` so a
   `LogProcessor` can change or redact attributes that are already on a record.
   `set_attribute` replaces the value of an existing key, removes other
   occurrences of that key, and returns the old value. If the key is not
   present, it adds the attribute. `remove_attribute` removes all occurrences of
   a key and returns the number of removed attributes.
+  `retain_attribute` allows predicates to remove pairs and mutate values.
   ([#1986](https://github.com/open-telemetry/opentelemetry-rust/issues/1986))
 
 ## 0.33.1
