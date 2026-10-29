@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use opentelemetry_otlp_transform::logs::export_request;
+use opentelemetry_otlp_transform::{logs::export_request, ResourceAttributesWithSchema};
 use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::logs::v1::LogsData;
 use opentelemetry_sdk::error::OTelSdkResult;
@@ -61,7 +61,7 @@ impl LogExporterBuilder {
 /// [`LogExporter::builder`] to write to a file or any other [`Write`] implementation.
 pub struct LogExporter {
     output: JsonLinesWriter,
-    resource: Resource,
+    resource: ResourceAttributesWithSchema,
 }
 
 impl LogExporter {
@@ -73,7 +73,7 @@ impl LogExporter {
     fn new(output: JsonLinesWriter) -> Self {
         LogExporter {
             output,
-            resource: Resource::builder_empty().build(),
+            resource: ResourceAttributesWithSchema::default(),
         }
     }
 }
@@ -107,7 +107,7 @@ impl opentelemetry_sdk::logs::LogExporter for LogExporter {
     }
 
     fn set_resource(&mut self, resource: &Resource) {
-        self.resource = resource.clone();
+        self.resource = resource.into();
     }
 }
 

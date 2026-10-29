@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use opentelemetry_otlp_transform::trace::export_request;
+use opentelemetry_otlp_transform::{trace::export_request, ResourceAttributesWithSchema};
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::trace::v1::TracesData;
 use opentelemetry_sdk::error::OTelSdkResult;
@@ -61,7 +61,7 @@ impl SpanExporterBuilder {
 /// [`SpanExporter::builder`] to write to a file or any other [`Write`] implementation.
 pub struct SpanExporter {
     output: JsonLinesWriter,
-    resource: Resource,
+    resource: ResourceAttributesWithSchema,
 }
 
 impl SpanExporter {
@@ -73,7 +73,7 @@ impl SpanExporter {
     fn new(output: JsonLinesWriter) -> Self {
         SpanExporter {
             output,
-            resource: Resource::builder_empty().build(),
+            resource: ResourceAttributesWithSchema::default(),
         }
     }
 }
@@ -111,7 +111,7 @@ impl opentelemetry_sdk::trace::SpanExporter for SpanExporter {
     }
 
     fn set_resource(&mut self, resource: &Resource) {
-        self.resource = resource.clone();
+        self.resource = resource.into();
     }
 }
 
@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         let decoded: TracesData = serde_json::from_str(&lines[0]).unwrap();
         let expected = TracesData {
-            resource_spans: export_request(batch, &resource()).resource_spans,
+            resource_spans: export_request(batch, &(&resource()).into()).resource_spans,
         };
         assert_eq!(decoded, expected);
     }
