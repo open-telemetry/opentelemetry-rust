@@ -1,11 +1,10 @@
 use crate::trace::{SamplingDecision, SamplingResult, ShouldSample};
 use opentelemetry::{
-    otel_warn,
+    Context, KeyValue, otel_warn,
     trace::{Link, SpanContext, SpanKind, TraceContextExt, TraceId, TraceState},
-    Context, KeyValue,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 2^56, the maximum adjusted count and total number of 56-bit randomness values.
 const MAX_ADJUSTED_COUNT: u64 = 1 << 56;

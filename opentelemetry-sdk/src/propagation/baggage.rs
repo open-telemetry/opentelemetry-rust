@@ -1,10 +1,10 @@
 use opentelemetry::{
+    Context, Key, StringValue,
     baggage::{Baggage, BaggageExt, BaggageMetadata},
     otel_warn,
-    propagation::{text_map_propagator::FieldIter, Extractor, Injector, TextMapPropagator},
-    Context, Key, StringValue,
+    propagation::{Extractor, Injector, TextMapPropagator, text_map_propagator::FieldIter},
 };
-use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, CONTROLS};
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use std::fmt;
 use std::sync::OnceLock;
 use thiserror::Error;
@@ -336,7 +336,7 @@ fn parse_member(raw: &str) -> Result<ParsedMember<'_>, ParseError> {
 
     let metadata = match properties.map(trim_ows) {
         Some(properties) if !validate_properties(properties) => {
-            return Err(ParseError::InvalidProperties)
+            return Err(ParseError::InvalidProperties);
         }
         Some(properties) => properties,
         None => "",
@@ -466,7 +466,7 @@ impl<E: fmt::Display> Dropped<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opentelemetry::{baggage::KeyValueMetadata, KeyValue, StringValue, Value};
+    use opentelemetry::{KeyValue, StringValue, Value, baggage::KeyValueMetadata};
     use std::collections::HashMap;
 
     /// Extractor that returns several `baggage` headers.

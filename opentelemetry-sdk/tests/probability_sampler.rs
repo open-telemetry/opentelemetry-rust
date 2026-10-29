@@ -1,11 +1,11 @@
 #![cfg(feature = "experimental_trace_probability_sampler")]
 
 use opentelemetry::{
+    Context,
     trace::{
         Span, SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId, TraceState, Tracer,
         TracerProvider,
     },
-    Context,
 };
 use opentelemetry_sdk::trace::{
     IdGenerator, ParentBasedSampler, ProbabilitySampler, Sampler, SdkTracerProvider,

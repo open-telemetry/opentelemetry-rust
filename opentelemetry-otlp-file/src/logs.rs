@@ -6,12 +6,12 @@ use std::time::Duration;
 use opentelemetry_proto::tonic::logs::v1::LogsData;
 use opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema;
 use opentelemetry_proto::transform::logs::tonic::group_logs_by_resource_and_scope;
+use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::logs::LogBatch;
-use opentelemetry_sdk::Resource;
 
-use crate::output::{JsonLinesWriter, OutputStream};
 use crate::ExporterBuildError;
+use crate::output::{JsonLinesWriter, OutputStream};
 
 /// Builder for [`LogExporter`].
 #[derive(Debug, Default)]
@@ -114,13 +114,13 @@ impl opentelemetry_sdk::logs::LogExporter for LogExporter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::tests::{read_lines, SharedBuffer};
+    use crate::output::tests::{SharedBuffer, read_lines};
     use futures_executor::block_on;
     use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
     use opentelemetry_proto::tonic::common::v1::any_value;
     use opentelemetry_sdk::error::OTelSdkError;
     use opentelemetry_sdk::logs::{LogExporter as _, SdkLoggerProvider};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     use tracing_subscriber::layer::SubscriberExt;
 
     /// Emits log records through the `tracing` appender and returns the exported lines.
