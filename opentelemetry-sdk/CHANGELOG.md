@@ -109,6 +109,10 @@
   (e.g. `SamplingDecision::RecordOnly`). It now drops them in `on_end`, matching
   `SimpleSpanProcessor` and the specification.
   ([#3812](https://github.com/open-telemetry/opentelemetry-rust/issues/3812))
+- Improved metric recording after cardinality overflow by updating the existing
+  overflow bucket under a shared read lock instead of acquiring an exclusive
+  write lock for every measurement.
+  ([#3833](https://github.com/open-telemetry/opentelemetry-rust/pull/3833))
 
 ## 0.33.1
 
