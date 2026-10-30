@@ -22,6 +22,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 opentelemetry = { workspace = true, default-features = false }
 opentelemetry_sdk = { workspace = true, default-features = false }
+opentelemetry-otlp-transform = { workspace = true, default-features = false }
 opentelemetry-proto = { workspace = true, default-features = false, features = ["gen-tonic-messages", "with-serde"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -37,10 +38,10 @@ tracing-subscriber = { workspace = true, features = ["registry", "std"] }
 
 [features]
 default = ["trace", "metrics", "logs", "internal-logs"]
-trace = ["opentelemetry/trace", "opentelemetry_sdk/trace", "opentelemetry-proto/trace"]
-metrics = ["opentelemetry/metrics", "opentelemetry_sdk/metrics", "opentelemetry-proto/metrics"]
-logs = ["opentelemetry/logs", "opentelemetry_sdk/logs", "opentelemetry-proto/logs"]
-internal-logs = ["opentelemetry/internal-logs", "opentelemetry_sdk/internal-logs"]
+trace = ["opentelemetry/trace", "opentelemetry_sdk/trace", "opentelemetry-otlp-transform/trace", "opentelemetry-proto/trace"]
+metrics = ["opentelemetry/metrics", "opentelemetry_sdk/metrics", "opentelemetry-otlp-transform/metrics", "opentelemetry-proto/metrics"]
+logs = ["opentelemetry/logs", "opentelemetry_sdk/logs", "opentelemetry-otlp-transform/logs", "opentelemetry-proto/logs"]
+internal-logs = ["opentelemetry/internal-logs", "opentelemetry_sdk/internal-logs", "opentelemetry-otlp-transform/internal-logs"]
 
 [[example]]
 name = "basic"

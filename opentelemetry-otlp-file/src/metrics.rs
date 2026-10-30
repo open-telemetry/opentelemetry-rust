@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use opentelemetry::otel_warn;
+use opentelemetry_otlp_transform::metrics::export_request;
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
 use opentelemetry_proto::tonic::metrics::v1::MetricsData;
 use opentelemetry_sdk::error::OTelSdkResult;
@@ -148,7 +149,7 @@ impl PushMetricExporter for MetricExporter {
         if metrics.scope_metrics().next().is_none() {
             return self.output.ensure_open();
         }
-        let ExportMetricsServiceRequest { resource_metrics } = metrics.into();
+        let ExportMetricsServiceRequest { resource_metrics } = export_request(metrics);
         self.output.write(&MetricsData { resource_metrics })
     }
 

@@ -3,9 +3,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use opentelemetry_otlp_transform::logs::export_request;
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::logs::v1::LogsData;
-use opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema;
-use opentelemetry_proto::transform::logs::tonic::group_logs_by_resource_and_scope;
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::logs::LogBatch;
 use opentelemetry_sdk::Resource;
@@ -61,7 +61,7 @@ impl LogExporterBuilder {
 /// [`LogExporter::builder`] to write to a file or any other [`Write`] implementation.
 pub struct LogExporter {
     output: JsonLinesWriter,
-    resource: ResourceAttributesWithSchema,
+    resource: Resource,
 }
 
 impl LogExporter {
@@ -73,7 +73,7 @@ impl LogExporter {
     fn new(output: JsonLinesWriter) -> Self {
         LogExporter {
             output,
-            resource: ResourceAttributesWithSchema::default(),
+            resource: Resource::builder_empty().build(),
         }
     }
 }
@@ -98,7 +98,7 @@ impl opentelemetry_sdk::logs::LogExporter for LogExporter {
         if batch.iter().next().is_none() {
             return self.output.ensure_open();
         }
-        let resource_logs = group_logs_by_resource_and_scope(&batch, &self.resource);
+        let ExportLogsServiceRequest { resource_logs } = export_request(&batch, &self.resource);
         self.output.write(&LogsData { resource_logs })
     }
 
@@ -107,7 +107,7 @@ impl opentelemetry_sdk::logs::LogExporter for LogExporter {
     }
 
     fn set_resource(&mut self, resource: &Resource) {
-        self.resource = resource.into();
+        self.resource = resource.clone();
     }
 }
 

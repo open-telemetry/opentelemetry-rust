@@ -3,9 +3,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use opentelemetry_otlp_transform::trace::export_request;
+use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::trace::v1::TracesData;
-use opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema;
-use opentelemetry_proto::transform::trace::tonic::group_spans_by_resource_and_scope;
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::trace::SpanData;
 use opentelemetry_sdk::Resource;
@@ -61,7 +61,7 @@ impl SpanExporterBuilder {
 /// [`SpanExporter::builder`] to write to a file or any other [`Write`] implementation.
 pub struct SpanExporter {
     output: JsonLinesWriter,
-    resource: ResourceAttributesWithSchema,
+    resource: Resource,
 }
 
 impl SpanExporter {
@@ -73,7 +73,7 @@ impl SpanExporter {
     fn new(output: JsonLinesWriter) -> Self {
         SpanExporter {
             output,
-            resource: ResourceAttributesWithSchema::default(),
+            resource: Resource::builder_empty().build(),
         }
     }
 }
@@ -98,7 +98,7 @@ impl opentelemetry_sdk::trace::SpanExporter for SpanExporter {
         if batch.is_empty() {
             return self.output.ensure_open();
         }
-        let resource_spans = group_spans_by_resource_and_scope(batch, &self.resource);
+        let ExportTraceServiceRequest { resource_spans } = export_request(batch, &self.resource);
         self.output.write(&TracesData { resource_spans })
     }
 
@@ -111,7 +111,7 @@ impl opentelemetry_sdk::trace::SpanExporter for SpanExporter {
     }
 
     fn set_resource(&mut self, resource: &Resource) {
-        self.resource = resource.into();
+        self.resource = resource.clone();
     }
 }
 
@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         let decoded: TracesData = serde_json::from_str(&lines[0]).unwrap();
         let expected = TracesData {
-            resource_spans: group_spans_by_resource_and_scope(batch, &(&resource()).into()),
+            resource_spans: export_request(batch, &resource()).resource_spans,
         };
         assert_eq!(decoded, expected);
     }
