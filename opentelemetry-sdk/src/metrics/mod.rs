@@ -336,6 +336,45 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn dropped_cumulative_instruments_remain_exported() {
+        let test_context = TestContext::new(Temporality::Cumulative);
+        let meter = test_context.meter();
+
+        for i in 0..3 {
+            let name = format!("subsystem_{i}_requests");
+            let counter = meter.u64_counter(name).build();
+            counter.add(1, &[]);
+            drop(counter);
+
+            test_context.flush_metrics();
+            let resource_metrics = test_context
+                .exporter
+                .get_finished_metrics()
+                .expect("metrics expected to be exported");
+            let metrics: Vec<_> = resource_metrics
+                .iter()
+                .flat_map(|rm| &rm.scope_metrics)
+                .flat_map(|sm| &sm.metrics)
+                .collect();
+
+            assert_eq!(
+                metrics.len(),
+                i + 1,
+                "dropped instrument metrics continue to accumulate in later collections"
+            );
+            for stale_i in 0..=i {
+                let stale_name = format!("subsystem_{stale_i}_requests");
+                assert!(
+                    metrics.iter().any(|metric| metric.name == stale_name),
+                    "expected stale instrument {stale_name} to remain exported"
+                );
+            }
+
+            test_context.reset_metrics();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn counter_aggregation_no_attributes_cumulative() {
         let mut test_context = TestContext::new(Temporality::Cumulative);
         let counter = test_context.u64_counter("test", "my_counter", None);
