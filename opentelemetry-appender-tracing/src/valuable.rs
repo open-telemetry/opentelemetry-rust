@@ -67,17 +67,17 @@ pub(crate) fn to_any_value(value: Value<'_>) -> Option<AnyValue> {
         Value::Enumerable(v) => {
             let variant = v.variant();
             let name = variant.name();
-            match variant.fields() {
-                // Unit variants are represented by their name.
-                Fields::Unnamed(0) => AnyValue::from(name.to_owned()),
-                // Other variants are represented as `{ variant_name: fields }`.
-                fields => {
-                    let inner = fields_to_any_value(fields, |visitor| v.visit(visitor))?;
-                    AnyValue::Map(Box::new(HashMap::from([(
-                        Key::new(name.to_owned()),
-                        inner,
-                    )])))
-                }
+            if let Some(inner) = fields_to_any_value(variant.fields(), |visitor| v.visit(visitor)) {
+                // variants are represented as `{ variant_name: fields }`.
+                AnyValue::Map(Box::new(HashMap::from([(
+                    Key::new(name.to_owned()),
+                    inner,
+                )])))
+            } else {
+                // Unit variants are represented by their name. Newtype variants wrapping
+                // `None` (e.g. `Guest(None)`) end up here too, as the name is more useful
+                // than omitting the value entirely.
+                AnyValue::from(name.to_owned())
             }
         }
         // `Value` is non-exhaustive; fall back to `Debug` formatting for future variants.
@@ -88,6 +88,13 @@ pub(crate) fn to_any_value(value: Value<'_>) -> Option<AnyValue> {
 
 /// Converts the fields of a struct or enum variant. Named fields become a `Map`,
 /// a single unnamed field (newtype) is unwrapped and other unnamed fields become a `ListAny`.
+///
+/// The shape of unnamed fields is decided by the declared field count, not by how many
+/// values were actually visited, so that filtered-out `None` fields do not change the
+/// resulting type (e.g. `Pair(None, 1)` stays a `ListAny`). A declared count of `0` means
+/// either a unit-like tuple struct/variant or a dynamic type whose fields are unknown
+/// ahead of time; only then is the visited count used. `None` is returned when there
+/// is nothing to represent: no fields at all, or a newtype wrapping `None`.
 fn fields_to_any_value(
     fields: &Fields<'_>,
     visit: impl FnOnce(&mut dyn Visit),
@@ -98,15 +105,14 @@ fn fields_to_any_value(
             visit(&mut visitor);
             Some(visitor.into_any_value())
         }
-        Fields::Unnamed(1) => {
-            let mut visitor = ListVisitor(Vec::with_capacity(1));
-            visit(&mut visitor);
-            visitor.0.pop()
-        }
         Fields::Unnamed(len) => {
             let mut visitor = ListVisitor(Vec::with_capacity(*len));
             visit(&mut visitor);
-            Some(visitor.into_any_value())
+            match (*len, visitor.len()) {
+                (0, 0) => None,
+                (1, _) | (0, 1) => visitor.0.pop(),
+                _ => Some(visitor.into_any_value()),
+            }
         }
     }
 }
@@ -172,7 +178,7 @@ mod tests {
     use super::to_any_value;
     use opentelemetry::{logs::AnyValue, Key};
     use std::collections::HashMap;
-    use valuable::Valuable;
+    use valuable::{EnumDef, Enumerable, Valuable, Value, VariantDef};
 
     #[derive(Valuable)]
     struct User {
@@ -181,6 +187,7 @@ mod tests {
         email: Option<&'static str>,
         roles: Vec<Role>,
         address: Address,
+        dyn_variants: Vec<DynEnum>,
     }
 
     #[derive(Valuable)]
@@ -197,6 +204,36 @@ mod tests {
     struct Node {
         value: i64,
         child: Option<Box<Node>>,
+    }
+
+    type DynVisitFn = Box<dyn Fn(&mut dyn valuable::Visit)>;
+
+    struct DynEnum {
+        name: &'static str,
+        variant: &'static str,
+        visitor: DynVisitFn,
+    }
+
+    impl Valuable for DynEnum {
+        fn as_value(&self) -> valuable::Value<'_> {
+            Value::Enumerable(self)
+        }
+
+        fn visit(&self, visit: &mut dyn valuable::Visit) {
+            (self.visitor)(visit)
+        }
+    }
+
+    impl Enumerable for DynEnum {
+        fn definition(&self) -> valuable::EnumDef<'_> {
+            EnumDef::new_dynamic(self.name, &[])
+        }
+
+        // Since the fields of our dynamic enum are produced only on inspection we cannot know
+        // how many they are at this time, so we return valuable::Fields::Unnamed(0)
+        fn variant(&self) -> valuable::Variant<'_> {
+            valuable::Variant::Dynamic(VariantDef::new(self.variant, valuable::Fields::Unnamed(0)))
+        }
     }
 
     fn map<const N: usize>(entries: [(&'static str, AnyValue); N]) -> AnyValue {
@@ -260,12 +297,32 @@ mod tests {
 
     #[test]
     fn structs_and_enums() {
+        let dyn_variants = vec![
+            DynEnum {
+                name: "MyDynEnum",
+                variant: "Unit",
+                visitor: Box::new(|_| {}),
+            },
+            DynEnum {
+                name: "MyDynEnum",
+                variant: "Wrapper",
+                visitor: Box::new(|visit| visit.visit_unnamed_fields(&[Value::I32(0)])),
+            },
+            DynEnum {
+                name: "MyDynEnum",
+                variant: "Tuples",
+                visitor: Box::new(|visit| {
+                    visit.visit_unnamed_fields(&[Value::I32(0), Value::I32(1)])
+                }),
+            },
+        ];
         let user = User {
             name: "otel",
             age: 7,
             email: None,
             roles: vec![Role::Admin, Role::Member { team: "rust" }, Role::Guest(1)],
             address: Address("main street", 1),
+            dyn_variants,
         };
         let expected = map([
             ("name", AnyValue::from("otel")),
@@ -285,8 +342,91 @@ mod tests {
                     AnyValue::Int(1),
                 ])),
             ),
+            (
+                "dyn_variants",
+                AnyValue::ListAny(Box::new(vec![
+                    AnyValue::from("Unit"),
+                    map([("Wrapper", AnyValue::Int(0))]),
+                    map([(
+                        "Tuples",
+                        AnyValue::ListAny(Box::new(vec![AnyValue::Int(0), AnyValue::Int(1)])),
+                    )]),
+                ])),
+            ),
         ]);
         assert_eq!(to_any_value(user.as_value()), Some(expected));
+    }
+
+    #[derive(Valuable)]
+    struct Empty();
+
+    #[derive(Valuable)]
+    struct Pair(Option<&'static str>, Option<u16>);
+
+    #[derive(Valuable)]
+    struct Wrapper(Option<u16>);
+
+    #[derive(Valuable)]
+    enum Shape {
+        Maybe(Option<u64>),
+        Pair(Option<u64>, Option<u64>),
+    }
+
+    #[test]
+    fn empty_tuple_struct_is_omitted() {
+        // Consistent with `()` and empty `Tuplable`s.
+        assert_eq!(to_any_value(Empty().as_value()), None);
+    }
+
+    #[test]
+    fn unnamed_fields_shape_follows_declared_count() {
+        // Filtered-out `None` fields must not change a multi-field tuple into a scalar.
+        assert_eq!(
+            to_any_value(Pair(Some("a"), Some(1)).as_value()),
+            Some(AnyValue::ListAny(Box::new(vec![
+                AnyValue::from("a"),
+                AnyValue::Int(1),
+            ])))
+        );
+        assert_eq!(
+            to_any_value(Pair(None, Some(1)).as_value()),
+            Some(AnyValue::ListAny(Box::new(vec![AnyValue::Int(1)])))
+        );
+        assert_eq!(
+            to_any_value(Pair(None, None).as_value()),
+            Some(AnyValue::ListAny(Box::default()))
+        );
+
+        // Newtypes are unwrapped, and omitted when wrapping `None`.
+        assert_eq!(
+            to_any_value(Wrapper(Some(1)).as_value()),
+            Some(AnyValue::Int(1))
+        );
+        assert_eq!(to_any_value(Wrapper(None).as_value()), None);
+    }
+
+    #[test]
+    fn enum_variants_with_none_fields() {
+        assert_eq!(
+            to_any_value(Shape::Maybe(Some(1)).as_value()),
+            Some(map([("Maybe", AnyValue::Int(1))]))
+        );
+        // A newtype variant wrapping `None` is represented by its name.
+        assert_eq!(
+            to_any_value(Shape::Maybe(None).as_value()),
+            Some(AnyValue::from("Maybe"))
+        );
+        assert_eq!(
+            to_any_value(Shape::Pair(None, Some(1)).as_value()),
+            Some(map([(
+                "Pair",
+                AnyValue::ListAny(Box::new(vec![AnyValue::Int(1)]))
+            )]))
+        );
+        assert_eq!(
+            to_any_value(Shape::Pair(None, None).as_value()),
+            Some(map([("Pair", AnyValue::ListAny(Box::default()))]))
+        );
     }
 
     #[test]
