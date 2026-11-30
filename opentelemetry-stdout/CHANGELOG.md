@@ -2,6 +2,10 @@
 
 ## vNext
 
+## 0.33.2
+
+Released 2026-Nov-30
+
 - Remove the `chrono` dependency, which is unmaintained
   ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)).
   Timestamps are formatted with `std` only. The printed format
