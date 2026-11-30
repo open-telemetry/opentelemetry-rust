@@ -1,7 +1,7 @@
 use core::fmt;
 use opentelemetry::{
     metrics::{Meter, MeterProvider},
-    otel_debug, otel_error, otel_info, InstrumentationScope,
+    otel_debug, otel_error, otel_info, InstrumentationScope, KeyValue,
 };
 use std::time::Duration;
 use std::{
@@ -103,6 +103,11 @@ impl SdkMeterProvider {
     pub fn force_flush(&self) -> OTelSdkResult {
         self.inner.force_flush()
     }
+
+    /// Expires a metric series identified by its instrument name and attributes.
+    ///
+    /// This method currently does nothing.
+    pub fn expire_series(&self, _instrument_name: &str, _attributes: &[KeyValue]) {}
 
     /// Shuts down the meter provider flushing all pending telemetry and releasing
     /// any held computational resources.

@@ -336,42 +336,83 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn dropped_cumulative_instruments_remain_exported() {
+    async fn expired_series_are_not_collected() {
         let test_context = TestContext::new(Temporality::Cumulative);
         let meter = test_context.meter();
+        let stale_name = "subsystem_stale_requests";
+        let live_name = "subsystem_live_requests";
+        let stale_counter = meter.u64_counter(stale_name).build();
+        let live_counter = meter.u64_counter(live_name).build();
+        stale_counter.add(1, &[]);
+        live_counter.add(1, &[]);
 
-        for i in 0..3 {
-            let name = format!("subsystem_{i}_requests");
-            let counter = meter.u64_counter(name).build();
-            counter.add(1, &[]);
-            drop(counter);
+        test_context.flush_metrics();
+        drop(stale_counter);
+        test_context.meter_provider.expire_series(stale_name, &[]);
+        test_context.reset_metrics();
+        test_context.flush_metrics();
+        let resource_metrics = test_context
+            .exporter
+            .get_finished_metrics()
+            .expect("metrics expected to be exported");
+        let metrics: Vec<_> = resource_metrics
+            .iter()
+            .flat_map(|rm| &rm.scope_metrics)
+            .flat_map(|sm| &sm.metrics)
+            .collect();
 
-            test_context.flush_metrics();
-            let resource_metrics = test_context
-                .exporter
-                .get_finished_metrics()
-                .expect("metrics expected to be exported");
-            let metrics: Vec<_> = resource_metrics
-                .iter()
-                .flat_map(|rm| &rm.scope_metrics)
-                .flat_map(|sm| &sm.metrics)
-                .collect();
+        assert!(
+            !metrics.iter().any(|metric| metric.name == stale_name),
+            "expired series should no longer be collected"
+        );
+        assert!(
+            metrics.iter().any(|metric| metric.name == live_name),
+            "expiration should not remove an unrelated live series"
+        );
+    }
 
-            assert_eq!(
-                metrics.len(),
-                i + 1,
-                "dropped instrument metrics continue to accumulate in later collections"
-            );
-            for stale_i in 0..=i {
-                let stale_name = format!("subsystem_{stale_i}_requests");
-                assert!(
-                    metrics.iter().any(|metric| metric.name == stale_name),
-                    "expected stale instrument {stale_name} to remain exported"
-                );
-            }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn expired_series_are_not_queryable() {
+        let test_context = TestContext::new(Temporality::Cumulative);
+        let counter = test_context
+            .meter()
+            .u64_counter("subsystem_requests")
+            .build();
+        let stale_attributes = [KeyValue::new("subsystem", "stale")];
+        let live_attributes = [KeyValue::new("subsystem", "live")];
+        counter.add(1, &stale_attributes);
+        counter.add(1, &live_attributes);
 
-            test_context.reset_metrics();
-        }
+        test_context.flush_metrics();
+        test_context
+            .meter_provider
+            .expire_series("subsystem_requests", &stale_attributes);
+        test_context.reset_metrics();
+        test_context.flush_metrics();
+        let resource_metrics = test_context
+            .exporter
+            .get_finished_metrics()
+            .expect("metrics expected to be exported");
+        let metric = resource_metrics
+            .iter()
+            .flat_map(|rm| &rm.scope_metrics)
+            .flat_map(|sm| &sm.metrics)
+            .find(|metric| metric.name == "subsystem_requests")
+            .expect("live series should keep the metric collected");
+        let MetricData::Sum(sum) = u64::extract_metrics_data_ref(&metric.data)
+            .expect("counter should use sum aggregation")
+        else {
+            unreachable!()
+        };
+
+        assert!(
+            find_sum_datapoint_with_key_value(&sum.data_points, "subsystem", "stale").is_none(),
+            "query results should not include expired series"
+        );
+        assert!(
+            find_sum_datapoint_with_key_value(&sum.data_points, "subsystem", "live").is_some(),
+            "query results should include the unexpired series"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
