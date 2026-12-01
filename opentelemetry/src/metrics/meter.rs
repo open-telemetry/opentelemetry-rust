@@ -7,6 +7,7 @@ use crate::metrics::{
     ObservableGauge, ObservableUpDownCounter, UpDownCounter,
 };
 use crate::InstrumentationScope;
+use crate::KeyValue;
 
 use super::{Counter, Histogram, HistogramBuilder};
 
@@ -60,6 +61,18 @@ pub trait MeterProvider {
     /// let meter = provider.meter_with_scope(scope);
     /// ```
     fn meter_with_scope(&self, scope: InstrumentationScope) -> Meter;
+
+    /// Requests that a metric series identified by its instrument name and
+    /// attributes no longer be exported from the collection.
+    /// 
+    /// If the same attributes are recorded afterwards, it will start a new 
+    /// series with a new start time.
+    /// 
+    /// A non-existent instrument name or attribute set is a silent no-op. 
+    /// Empty attribute set: `&[]` means "the series with no attributes".
+    ///
+    /// The default implementation does nothing.
+    fn remove_series(&self, _instrument_name: &str, _attributes: &[KeyValue]) {}
 }
 
 /// Provides the ability to create instruments for recording measurements or

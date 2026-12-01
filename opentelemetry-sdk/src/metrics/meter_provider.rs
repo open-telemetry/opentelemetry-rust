@@ -104,11 +104,6 @@ impl SdkMeterProvider {
         self.inner.force_flush()
     }
 
-    /// Expires a metric series identified by its instrument name and attributes.
-    ///
-    /// This method currently does nothing.
-    pub fn expire_series(&self, _instrument_name: &str, _attributes: &[KeyValue]) {}
-
     /// Shuts down the meter provider flushing all pending telemetry and releasing
     /// any held computational resources.
     ///
@@ -194,6 +189,8 @@ impl Drop for SdkMeterProviderInner {
 }
 
 impl MeterProvider for SdkMeterProvider {
+    fn remove_series(&self, _instrument_name: &str, _attributes: &[KeyValue]) {}
+
     fn meter(&self, name: &'static str) -> Meter {
         let scope = InstrumentationScope::builder(name).build();
         self.meter_with_scope(scope)

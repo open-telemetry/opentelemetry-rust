@@ -2,8 +2,7 @@
 
 ## vNext
 
-- Add a stub `SdkMeterProvider::expire_series` API for expiring a metric series
-  by instrument name and attributes. The method currently does nothing.
+- Move the stub `expire_series` method to the API's `MeterProvider` trait.
 - Improved metrics measurement performance by speeding up attribute set
   lookups (faster `KeyValue` equality and boxed attribute keys).
   ([#3787](https://github.com/open-telemetry/opentelemetry-rust/pull/3787))
