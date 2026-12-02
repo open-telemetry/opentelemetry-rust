@@ -1,7 +1,7 @@
 use core::fmt;
 use opentelemetry::{
     metrics::{Meter, MeterProvider},
-    otel_debug, otel_error, otel_info, InstrumentationScope, KeyValue,
+    otel_debug, otel_error, otel_info, InstrumentationScope,
 };
 use std::time::Duration;
 use std::{
@@ -189,8 +189,6 @@ impl Drop for SdkMeterProviderInner {
 }
 
 impl MeterProvider for SdkMeterProvider {
-    fn remove_series(&self, _instrument_name: &str, _attributes: &[KeyValue]) {}
-
     fn meter(&self, name: &'static str) -> Meter {
         let scope = InstrumentationScope::builder(name).build();
         self.meter_with_scope(scope)

@@ -348,7 +348,7 @@ mod tests {
 
         test_context.flush_metrics();
         drop(stale_counter);
-        test_context.meter_provider.expire_series(stale_name, &[]);
+        test_context.meter().remove_series(stale_name, None, &[]);
         test_context.reset_metrics();
         test_context.flush_metrics();
         let resource_metrics = test_context
@@ -385,8 +385,8 @@ mod tests {
 
         test_context.flush_metrics();
         test_context
-            .meter_provider
-            .expire_series("subsystem_requests", &stale_attributes);
+            .meter()
+            .remove_series("subsystem_requests", None, &stale_attributes);
         test_context.reset_metrics();
         test_context.flush_metrics();
         let resource_metrics = test_context
