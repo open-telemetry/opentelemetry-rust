@@ -336,7 +336,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn expired_series_are_not_collected() {
+    async fn removed_series_are_not_collected() {
         let test_context = TestContext::new(Temporality::Cumulative);
         let meter = test_context.meter();
         let stale_name = "subsystem_stale_requests";
@@ -348,7 +348,7 @@ mod tests {
 
         test_context.flush_metrics();
         drop(stale_counter);
-        test_context.meter().remove_series(stale_name, None, &[]);
+        test_context.meter().remove_series(stale_name, &[]);
         test_context.reset_metrics();
         test_context.flush_metrics();
         let resource_metrics = test_context
@@ -372,7 +372,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn expired_series_are_not_queryable() {
+    async fn removed_series_are_not_queryable() {
         let test_context = TestContext::new(Temporality::Cumulative);
         let counter = test_context
             .meter()
@@ -386,7 +386,7 @@ mod tests {
         test_context.flush_metrics();
         test_context
             .meter()
-            .remove_series("subsystem_requests", None, &stale_attributes);
+            .remove_series("subsystem_requests", &stale_attributes);
         test_context.reset_metrics();
         test_context.flush_metrics();
         let resource_metrics = test_context

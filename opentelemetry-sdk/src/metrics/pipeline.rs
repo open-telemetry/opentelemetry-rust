@@ -97,6 +97,19 @@ impl Pipeline {
     fn shutdown(&self) -> OTelSdkResult {
         self.reader.shutdown()
     }
+
+    /// Removes the series for `attributes` from every instrument named `name` in `scope`.
+    fn remove_series(&self, scope: &InstrumentationScope, name: &str, attributes: &[KeyValue]) {
+        let Ok(inner) = self.inner.lock() else {
+            return; // poisoned lock: nothing sensible to do for a no-op-on-failure API
+        };
+        let Some(syncs) = inner.aggregations.get(scope) else {
+            return; // no instruments for this scope: silent no-op, as documented
+        };
+        for s in syncs.iter().filter(|s| s.name == name) {
+            s.comp_agg.remove(attributes);
+        }
+    }
 }
 
 impl SdkProducer for Pipeline {
@@ -772,6 +785,18 @@ impl Pipelines {
             Err(crate::error::OTelSdkError::InternalFailure(format!(
                 "{errs:?}"
             )))
+        }
+    }
+
+    /// Removes the series for `attributes` from every instrument named `name` in `scope`.
+    pub(crate) fn remove_series(
+        &self,
+        scope: &InstrumentationScope,
+        name: &str,
+        attributes: &[KeyValue],
+    ) {
+        for pipe in &self.0 {
+            pipe.remove_series(scope, name, attributes)
         }
     }
 }

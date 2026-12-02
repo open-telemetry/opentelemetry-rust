@@ -216,6 +216,47 @@ where
         }
     }
 
+    fn remove(&self, attributes: &[KeyValue]) -> bool {
+        if attributes.is_empty() {
+            let tracker = &self.no_attribute_tracker;
+            if tracker.bound_count.load(Ordering::Acquire) > 0 {
+                return false; // same policy as attributed series
+            }
+            let was_present = tracker.has_been_updated.swap(false, Ordering::AcqRel);
+            // clone_and_reset zeroes the live value and hands back the old one; we drop it.
+            let _old = tracker.aggregator.clone_and_reset(&self.config);
+            return was_present;
+        }
+
+        let sorted = sort_and_dedup(attributes);
+        if sorted.as_slice() == stream_overflow_attributes() {
+            return false; // never remove the overflow series
+        }
+
+        let Ok(mut trackers) = self.trackers.write() else {
+            return false; // poisoned lock; same policy as measure
+        };
+
+        // Same two lookups measure() does: as given, then sorted.
+        let Some(target) = trackers
+            .get(attributes)
+            .or_else(|| trackers.get(sorted.as_slice()))
+            .cloned()
+        else {
+            return false; // no such series: silent no-op
+        };
+
+        // A bound handle holds this tracker directly; deleting it would orphan the handle.
+        if target.bound_count.load(Ordering::Acquire) > 0 {
+            return false;
+        }
+
+        // Remove EVERY key that points at this tracker (provided + sorted order).
+        trackers.retain(|_, t: &mut Arc<TrackerEntry<A>>| !Arc::ptr_eq(t, &target));
+        self.count.fetch_sub(1, Ordering::SeqCst);
+        true
+    }
+
     /// Resolves attributes and returns a cached Arc<TrackerEntry> for bound instruments.
     /// The caller can then call `tracker.aggregator.update()` directly, bypassing the
     /// full lookup path on subsequent measurements.

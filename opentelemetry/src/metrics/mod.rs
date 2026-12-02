@@ -21,6 +21,8 @@ pub use instruments::{
 pub use meter::{Meter, MeterProvider};
 pub use noop::NoopMeterProvider;
 
+use crate::KeyValue;
+
 /// SDK implemented trait for creating instruments
 pub trait InstrumentProvider {
     /// creates an instrument for recording increasing values.
@@ -129,4 +131,9 @@ pub trait InstrumentProvider {
     fn u64_histogram(&self, _builder: HistogramBuilder<'_, Histogram<u64>>) -> Histogram<u64> {
         Histogram::new(Arc::new(noop::NoopSyncInstrument::new()))
     }
+
+    /// removes a metric series from being exported in the collection,
+    /// identified by its instrument name and attributes.
+    /// The default implementation does nothing.
+    fn remove_series(&self, _name: &str, _attributes: &[KeyValue]) {}
 }
