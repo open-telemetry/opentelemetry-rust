@@ -7,6 +7,7 @@ use crate::metrics::{
     ObservableGauge, ObservableUpDownCounter, UpDownCounter,
 };
 use crate::InstrumentationScope;
+use crate::KeyValue;
 
 use super::{Counter, Histogram, HistogramBuilder};
 
@@ -471,6 +472,18 @@ impl Meter {
         name: impl Into<Cow<'static, str>>,
     ) -> HistogramBuilder<'_, Histogram<u64>> {
         HistogramBuilder::new(self, name.into())
+    }
+
+    /// Requests that a metric series identified by its instrument name,
+    /// and attributes no longer be exported from the collection.
+    ///
+    /// If the same attributes are recorded afterwards, it will start a new
+    /// series with a new start time.
+    ///
+    /// A non-existent instrument name or attribute set is a silent no-op.
+    /// Empty attribute set: `&[]` means "the series with no attributes".
+    pub fn remove_series(&self, name: &str, attributes: &[KeyValue]) {
+        self.instrument_provider.remove_series(name, attributes);
     }
 }
 

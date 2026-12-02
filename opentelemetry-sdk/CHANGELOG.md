@@ -2,6 +2,7 @@
 
 ## vNext
 
+- Move the stub `expire_series` method to the API's `MeterProvider` trait.
 - Improved metrics measurement performance by speeding up attribute set
   lookups (faster `KeyValue` equality and boxed attribute keys).
   ([#3787](https://github.com/open-telemetry/opentelemetry-rust/pull/3787))

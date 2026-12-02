@@ -228,6 +228,10 @@ where
         };
         (len, new.map(T::make_aggregated_metrics))
     }
+
+    fn remove(&self, attributes: &[KeyValue]) {
+        self.value_map.remove(attributes);
+    }
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use opentelemetry::{
         InstrumentProvider, ObservableCounter, ObservableGauge, ObservableUpDownCounter,
         UpDownCounter,
     },
-    otel_error, InstrumentationScope,
+    otel_error, InstrumentationScope, KeyValue,
 };
 
 use crate::metrics::{
@@ -545,6 +545,11 @@ impl InstrumentProvider for SdkMeter {
     fn u64_histogram(&self, builder: HistogramBuilder<'_, Histogram<u64>>) -> Histogram<u64> {
         let resolver = InstrumentResolver::new(self, &self.u64_resolver);
         self.create_histogram(builder, &resolver)
+    }
+
+    fn remove_series(&self, name: &str, attributes: &[KeyValue]) {
+        // find the value map and remove things
+        self.pipes.remove_series(&self.scope, name, attributes);
     }
 }
 

@@ -63,6 +63,9 @@ pub(crate) trait ComputeAggregation: Send + Sync + 'static {
     /// returned option is expected to contain a new aggregation with the data from
     /// the current collection cycle.
     fn call(&self, dest: Option<&mut AggregatedMetrics>) -> (usize, Option<AggregatedMetrics>);
+
+    // Removes the series identified by `attributes`. The default does nothing.
+    fn remove(&self, _attributes: &[KeyValue]) {}
 }
 
 /// Separate `measure` and `collect` functions for an aggregate.
