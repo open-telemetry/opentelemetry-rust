@@ -6,6 +6,7 @@
   async-runtime reader, `OTEL_METRIC_EXPORT_TIMEOUT=0`) as a zero duration. A
   zero value now falls back to the default, matching `with_interval` and
   `with_timeout`, instead of exporting in a tight loop.
+  ([#3902](https://github.com/open-telemetry/opentelemetry-rust/pull/3902))
 - Improved metrics measurement performance by speeding up attribute set
   lookups (faster `KeyValue` equality and boxed attribute keys).
   ([#3787](https://github.com/open-telemetry/opentelemetry-rust/pull/3787))
