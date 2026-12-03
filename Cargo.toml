@@ -56,7 +56,6 @@ tracing-subscriber = { version = "0.3", default-features = false }
 url = { version = "2.5", default-features = false }
 anyhow = "1.0.94"
 base64 = "0.22.1"
-chrono = { version = "0.4.34", default-features = false }
 ctor = "0.2.9"
 ctrlc = "3.2.5"
 futures-channel = "0.3"
@@ -73,7 +72,7 @@ opentelemetry-http = { path = "opentelemetry-http", version = "0.33.1", default-
 opentelemetry-otlp = { path = "opentelemetry-otlp", version = "0.33.1", default-features = false }
 opentelemetry-proto = { path = "opentelemetry-proto", version = "0.33.1", default-features = false }
 opentelemetry-semantic-conventions = { path = "opentelemetry-semantic-conventions", version = "0.33.1", default-features = false }
-opentelemetry-stdout = { path = "opentelemetry-stdout", version = "0.33.1", default-features = false }
+opentelemetry-stdout = { path = "opentelemetry-stdout", version = "0.33.2", default-features = false }
 percent-encoding = "2.0"
 rstest = "0.26.1"
 schemars = "1.0"
