@@ -2,6 +2,10 @@
 
 ## vNext
 
+- Fix `PeriodicReader` treating `OTEL_METRIC_EXPORT_INTERVAL=0` (and, for the
+  async-runtime reader, `OTEL_METRIC_EXPORT_TIMEOUT=0`) as a zero duration. A
+  zero value now falls back to the default, matching `with_interval` and
+  `with_timeout`, instead of exporting in a tight loop.
 - Improved metrics measurement performance by speeding up attribute set
   lookups (faster `KeyValue` equality and boxed attribute keys).
   ([#3787](https://github.com/open-telemetry/opentelemetry-rust/pull/3787))
