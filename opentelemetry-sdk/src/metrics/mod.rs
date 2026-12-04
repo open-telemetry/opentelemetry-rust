@@ -127,6 +127,7 @@ mod tests {
     use self::data::{HistogramDataPoint, MetricData, ScopeMetrics, SumDataPoint};
     use super::internal::Number;
     use super::*;
+    use crate::metrics::data::AggregatedMetrics;
     use crate::metrics::data::ResourceMetrics;
     use crate::metrics::internal::AggregatedMetricsAccess;
     use crate::metrics::InMemoryMetricExporter;
@@ -335,84 +336,109 @@ mod tests {
         counter_aggregation_helper(Temporality::Cumulative);
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn removed_series_are_not_collected() {
-        let test_context = TestContext::new(Temporality::Cumulative);
-        let meter = test_context.meter();
-        let stale_name = "subsystem_stale_requests";
-        let live_name = "subsystem_live_requests";
-        let stale_counter = meter.u64_counter(stale_name).build();
-        let live_counter = meter.u64_counter(live_name).build();
-        stale_counter.add(1, &[]);
-        live_counter.add(1, &[]);
+    type Recorder = Box<dyn Fn(&[KeyValue])>;
 
-        test_context.flush_metrics();
-        drop(stale_counter);
-        test_context.meter().remove_series(stale_name, &[]);
-        test_context.reset_metrics();
-        test_context.flush_metrics();
-        let resource_metrics = test_context
-            .exporter
-            .get_finished_metrics()
-            .expect("metrics expected to be exported");
-        let metrics: Vec<_> = resource_metrics
-            .iter()
-            .flat_map(|rm| &rm.scope_metrics)
-            .flat_map(|sm| &sm.metrics)
-            .collect();
-
-        assert!(
-            !metrics.iter().any(|metric| metric.name == stale_name),
-            "expired series should no longer be collected"
-        );
-        assert!(
-            metrics.iter().any(|metric| metric.name == live_name),
-            "expiration should not remove an unrelated live series"
-        );
+    fn counter_recorder(meter: &Meter, name: &str) -> Recorder {
+        let c = meter.u64_counter(name.to_string()).build();
+        Box::new(move |attrs| c.add(1, attrs))
+    }
+    fn histogram_recorder(meter: &Meter, name: &str) -> Recorder {
+        let h = meter.f64_histogram(name.to_string()).build();
+        Box::new(move |attrs| h.record(1.0, attrs))
+    }
+    fn gauge_recorder(meter: &Meter, name: &str) -> Recorder {
+        let g = meter.i64_gauge(name.to_string()).build();
+        Box::new(move |attrs| g.record(1, attrs))
+    }
+    fn up_down_counter_recorder(meter: &Meter, name: &str) -> Recorder {
+        let c = meter.i64_up_down_counter(name.to_string()).build();
+        Box::new(move |attrs| c.add(1, attrs))
+    }
+    /// Attribute sets of every data point in `data`, whatever the data kind.
+    fn attribute_sets<T>(data: &MetricData<T>) -> Vec<Vec<KeyValue>> {
+        match data {
+            MetricData::Gauge(g) => g
+                .data_points()
+                .map(|dp| dp.attributes().cloned().collect())
+                .collect(),
+            MetricData::Sum(s) => s
+                .data_points()
+                .map(|dp| dp.attributes().cloned().collect())
+                .collect(),
+            MetricData::Histogram(h) => h
+                .data_points()
+                .map(|dp| dp.attributes().cloned().collect())
+                .collect(),
+            MetricData::ExponentialHistogram(e) => e
+                .data_points()
+                .map(|dp| dp.attributes().cloned().collect())
+                .collect(),
+        }
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn removed_series_are_not_queryable() {
-        let test_context = TestContext::new(Temporality::Cumulative);
-        let counter = test_context
-            .meter()
-            .u64_counter("subsystem_requests")
-            .build();
-        let stale_attributes = [KeyValue::new("subsystem", "stale")];
-        let live_attributes = [KeyValue::new("subsystem", "live")];
-        counter.add(1, &stale_attributes);
-        counter.add(1, &live_attributes);
+    /// Same, for the type-erased `AggregatedMetrics`.
+    fn exported_attribute_sets(agg: &AggregatedMetrics) -> Vec<Vec<KeyValue>> {
+        match agg {
+            AggregatedMetrics::F64(d) => attribute_sets(d),
+            AggregatedMetrics::U64(d) => attribute_sets(d),
+            AggregatedMetrics::I64(d) => attribute_sets(d),
+        }
+    }
 
-        test_context.flush_metrics();
+    fn series_exported_for(test_context: &TestContext, name: &str) -> Vec<Vec<KeyValue>> {
         test_context
-            .meter()
-            .remove_series("subsystem_requests", &stale_attributes);
-        test_context.reset_metrics();
-        test_context.flush_metrics();
-        let resource_metrics = test_context
             .exporter
             .get_finished_metrics()
-            .expect("metrics expected to be exported");
-        let metric = resource_metrics
+            .expect("metrics expected to be exported")
             .iter()
             .flat_map(|rm| &rm.scope_metrics)
             .flat_map(|sm| &sm.metrics)
-            .find(|metric| metric.name == "subsystem_requests")
-            .expect("live series should keep the metric collected");
-        let MetricData::Sum(sum) = u64::extract_metrics_data_ref(&metric.data)
-            .expect("counter should use sum aggregation")
-        else {
-            unreachable!()
-        };
+            .filter(|m| m.name() == name)
+            .flat_map(|m| exported_attribute_sets(m.data()))
+            .collect()
+    }
 
+    fn check_remove(make: fn(&Meter, &str) -> Recorder, to_remove: &[KeyValue]) {
+        let test_context = TestContext::new(Temporality::Cumulative);
+        let record = make(&test_context.meter(), "subsystem_requests");
+        let live = [KeyValue::new("subsystem", "live")];
+        record(to_remove);
+        record(&live);
+        test_context.flush_metrics();
+        let before = series_exported_for(&test_context, "subsystem_requests");
+        assert_eq!(before.len(), 2, "baseline: both series exported");
+        assert!(before.contains(&to_remove.to_vec()), "baseline: target series exported");
+        test_context
+            .meter()
+            .remove_series("subsystem_requests", to_remove);
+        test_context.reset_metrics();
+        test_context.flush_metrics();
+        let after = series_exported_for(&test_context, "subsystem_requests");
         assert!(
-            find_sum_datapoint_with_key_value(&sum.data_points, "subsystem", "stale").is_none(),
-            "query results should not include expired series"
+            !after.contains(&to_remove.to_vec()),
+            "removed series must not be exported"
         );
-        assert!(
-            find_sum_datapoint_with_key_value(&sum.data_points, "subsystem", "live").is_some(),
-            "query results should include the unexpired series"
-        );
+        assert!(after.contains(&live.to_vec()), "other series must survive");
+    }
+
+    #[rstest]
+    #[case::counter(counter_recorder)]
+    #[case::up_down_counter(up_down_counter_recorder)]
+    #[case::histogram(histogram_recorder)]
+    #[case::gauge(gauge_recorder)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn removed_attributed_series_is_not_collected(#[case] make: fn(&Meter, &str) -> Recorder) {
+        check_remove(make, &[KeyValue::new("subsystem", "stale")]);
+    }
+
+    #[rstest]
+    #[case::counter(counter_recorder)]
+    #[case::up_down_counter(up_down_counter_recorder)]
+    #[case::histogram(histogram_recorder)]
+    #[case::gauge(gauge_recorder)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn removed_no_attribute_series_is_not_collected(#[case] make: fn(&Meter, &str) -> Recorder) {
+        check_remove(make, &[]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

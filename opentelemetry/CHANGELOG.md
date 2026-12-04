@@ -2,7 +2,7 @@
 
 ## vNext
 
-- Add `MeterProvider::expire_series` for requesting expiration of a metric series.
+- Add `MeterProvider::remove_series` for requesting expiration of a metric series.
   The default implementation does nothing.
 - Added `TraceFlags::RANDOM`, `TraceFlags::is_random`, `TraceFlags::with_random`, and
   `SpanContext::is_random` for the W3C Trace Context Level 2 `random-trace-id` flag
