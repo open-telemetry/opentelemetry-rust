@@ -76,7 +76,7 @@ opentelemetry-stdout = { path = "opentelemetry-stdout", version = "0.33.2", defa
 percent-encoding = "2.0"
 rstest = "0.26.1"
 schemars = "1.0"
-sysinfo = "0.32"
+sysinfo = "0.40"
 tempfile = "3.3.0"
 tracing-log = "0.2"
 uuid = "1.3"
