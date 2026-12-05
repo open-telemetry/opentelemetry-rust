@@ -2,10 +2,11 @@
 
 ## vNext
 
-- Fix `PeriodicReader` treating `OTEL_METRIC_EXPORT_INTERVAL=0` (and, for the
-  async-runtime reader, `OTEL_METRIC_EXPORT_TIMEOUT=0`) as a zero duration. A
-  zero value now falls back to the default, matching `with_interval` and
-  `with_timeout`, instead of exporting in a tight loop.
+- Fix `PeriodicReader` treating `OTEL_METRIC_EXPORT_INTERVAL=0` as a zero
+  duration. A zero interval now falls back to the default, matching
+  `with_interval`, instead of exporting in a tight loop. For the async-runtime
+  reader, `OTEL_METRIC_EXPORT_TIMEOUT=0` is now interpreted as no timeout, as
+  the specification requires, instead of timing out every export immediately.
   ([#3902](https://github.com/open-telemetry/opentelemetry-rust/pull/3902))
 - Fixed the experimental async-runtime `PeriodicReader`, `BatchSpanProcessor`
   and `BatchLogProcessor` waiting two intervals before their first collection or

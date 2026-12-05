@@ -64,11 +64,18 @@ where
             .filter(|millis: &u64| *millis > 0)
             .map(Duration::from_millis)
             .unwrap_or(DEFAULT_INTERVAL);
+        // Per the spec, a timeout of 0 means no timeout, which in practice is
+        // the longest possible duration.
         let timeout = env::var(METRIC_EXPORT_TIMEOUT_NAME)
             .ok()
             .and_then(|v| v.parse().ok())
-            .filter(|millis: &u64| *millis > 0)
-            .map(Duration::from_millis)
+            .map(|millis: u64| {
+                if millis == 0 {
+                    Duration::MAX
+                } else {
+                    Duration::from_millis(millis)
+                }
+            })
             .unwrap_or(DEFAULT_TIMEOUT);
 
         PeriodicReaderBuilder {
@@ -468,7 +475,7 @@ mod tests {
 
     #[test]
     #[cfg(feature = "rt-tokio")]
-    fn zero_interval_and_timeout_from_env_use_defaults() {
+    fn zero_interval_uses_default_and_zero_timeout_means_no_timeout() {
         temp_env::with_vars(
             [
                 (super::METRIC_EXPORT_INTERVAL_NAME, Some("0")),
@@ -478,7 +485,7 @@ mod tests {
                 let builder =
                     PeriodicReader::builder(InMemoryMetricExporter::default(), runtime::Tokio);
                 assert_eq!(builder.interval, super::DEFAULT_INTERVAL);
-                assert_eq!(builder.timeout, super::DEFAULT_TIMEOUT);
+                assert_eq!(builder.timeout, Duration::MAX);
             },
         );
     }
