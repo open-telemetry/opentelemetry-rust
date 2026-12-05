@@ -17,7 +17,11 @@ use crate::{
 };
 
 use super::{
-    data::ResourceMetrics, instrument::InstrumentKind, pipeline::Pipeline, reader::MetricReader,
+    data::ResourceMetrics,
+    export_batch::{data_point_count, max_batch_size_from_env, split_into_batches},
+    instrument::InstrumentKind,
+    pipeline::Pipeline,
+    reader::MetricReader,
     Temporality,
 };
 
@@ -28,10 +32,19 @@ pub const OTEL_METRIC_EXPORT_INTERVAL: &str = "OTEL_METRIC_EXPORT_INTERVAL";
 /// Default delay interval between two consecutive exports for [PeriodicReader].
 pub const OTEL_METRIC_EXPORT_INTERVAL_DEFAULT: Duration = Duration::from_secs(60);
 
+/// Environment variable for configuring the maximum number of metric data
+/// points handed to the exporter in a single export. Both [PeriodicReader] and
+/// the experimental async-runtime periodic reader honour it.
+///
+/// Must be a positive integer; zero and invalid values are ignored. When it is
+/// not set there is no limit.
+pub const OTEL_METRIC_EXPORT_MAX_BATCH_SIZE: &str = "OTEL_METRIC_EXPORT_MAX_BATCH_SIZE";
+
 /// Configuration options for [PeriodicReader].
 #[derive(Debug)]
 pub struct PeriodicReaderBuilder<E> {
     interval: Duration,
+    max_export_batch_size: Option<usize>,
     exporter: E,
 }
 
@@ -40,12 +53,22 @@ where
     E: PushMetricExporter,
 {
     fn new(exporter: E) -> Self {
+        Self::with_env_batch_size(exporter, max_batch_size_from_env())
+    }
+
+    /// Builds the defaults, taking the already resolved value of
+    /// `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE`.
+    fn with_env_batch_size(exporter: E, env_batch_size: Option<usize>) -> Self {
         let interval = env::var(OTEL_METRIC_EXPORT_INTERVAL)
             .ok()
             .and_then(|v| v.parse().map(Duration::from_millis).ok())
             .unwrap_or(OTEL_METRIC_EXPORT_INTERVAL_DEFAULT);
 
-        PeriodicReaderBuilder { interval, exporter }
+        PeriodicReaderBuilder {
+            interval,
+            max_export_batch_size: env_batch_size,
+            exporter,
+        }
     }
 
     /// Configures the intervening time between exports for a [PeriodicReader].
@@ -62,9 +85,38 @@ where
         self
     }
 
+    /// Limits the number of metric data points handed to the exporter in a
+    /// single [`export`](PushMetricExporter::export) call.
+    ///
+    /// When a collection holds more data points than `size`, the reader splits
+    /// it into several batches of at most `size` data points and exports them
+    /// one after the other. A metric with more data points than fit in the
+    /// current batch continues in the next one, repeating its name,
+    /// description, unit, scope and resource. Exemplars are not counted.
+    ///
+    /// Use this with backends that cap the number of data points per request.
+    /// Every batch of a collection is attempted, even if an earlier one failed.
+    /// The first error is returned once all batches have been tried.
+    ///
+    /// Like the rest of this reader, no export timeout is applied to the
+    /// exporter, so each batch is expected to enforce its own.
+    ///
+    /// This option overrides any value set for the
+    /// `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE` environment variable.
+    ///
+    /// If this option is not used or `size` is equal to zero, the value of the
+    /// environment variable is used, and without it the whole collection is
+    /// exported at once.
+    pub fn with_max_export_batch_size(mut self, size: usize) -> Self {
+        if size > 0 {
+            self.max_export_batch_size = Some(size);
+        }
+        self
+    }
+
     /// Create a [PeriodicReader] with the given config.
     pub fn build(self) -> PeriodicReader<E> {
-        PeriodicReader::new(self.exporter, self.interval)
+        PeriodicReader::new(self.exporter, self.interval, self.max_export_batch_size)
     }
 }
 
@@ -155,7 +207,7 @@ impl<E: PushMetricExporter> PeriodicReader<E> {
         PeriodicReaderBuilder::new(exporter)
     }
 
-    fn new(exporter: E, interval: Duration) -> Self {
+    fn new(exporter: E, interval: Duration, max_export_batch_size: Option<usize>) -> Self {
         let (message_sender, message_receiver): (Sender<Message>, Receiver<Message>) =
             mpsc::channel();
         let exporter_arc = Arc::new(exporter);
@@ -164,6 +216,7 @@ impl<E: PushMetricExporter> PeriodicReader<E> {
                 message_sender,
                 producer: Mutex::new(None),
                 exporter: exporter_arc.clone(),
+                max_export_batch_size,
             }),
         };
         let cloned_reader = reader.clone();
@@ -369,6 +422,7 @@ impl<E: PushMetricExporter> fmt::Debug for PeriodicReader<E> {
 
 struct PeriodicReaderInner<E: PushMetricExporter> {
     exporter: Arc<E>,
+    max_export_batch_size: Option<usize>,
     message_sender: mpsc::Sender<Message>,
     producer: Mutex<Option<Weak<dyn SdkProducer>>>,
 }
@@ -427,6 +481,38 @@ impl<E: PushMetricExporter> PeriodicReaderInner<E> {
         });
         otel_debug!(name: "PeriodicReaderMetricsCollected", count = metrics_count, time_taken_in_millis = time_taken_for_collect.as_millis());
 
+        match self.max_export_batch_size {
+            Some(max) if data_point_count(rm) > max => {
+                let batches = split_into_batches(rm, max);
+                otel_debug!(
+                    name: "PeriodicReaderSplitIntoBatches",
+                    batch_count = batches.len(),
+                    max_export_batch_size = max
+                );
+                let total = batches.len();
+                let mut first_error = None;
+                let mut failed = 0;
+                for batch in &batches {
+                    if let Err(err) = self.export_one(batch) {
+                        failed += 1;
+                        first_error.get_or_insert(err);
+                    }
+                }
+                if failed > 0 {
+                    otel_warn!(
+                        name: "PeriodicReader.BatchExportFailed",
+                        message = "Some batches of this collection failed to export.",
+                        exported_batches = total - failed,
+                        failed_batches = failed
+                    );
+                }
+                first_error.map_or(Ok(()), Err)
+            }
+            _ => self.export_one(rm),
+        }
+    }
+
+    fn export_one(&self, rm: &ResourceMetrics) -> OTelSdkResult {
         // Relying on futures executor to execute async call.
         // TODO: Pass timeout to exporter
         match futures_executor::block_on(self.exporter.export(rm)) {
@@ -1209,5 +1295,153 @@ mod tests {
             assert!(reader.shutdown().is_err());
             assert_eq!(count.load(Ordering::Relaxed), 0);
         });
+    }
+
+    fn record_series(meter_provider: &SdkMeterProvider, series: u64) {
+        let meter = meter_provider.meter("batch-test");
+        let counter = meter.u64_counter("requests").build();
+        for i in 0..series {
+            counter.add(1, &[opentelemetry::KeyValue::new("series", i as i64)]);
+        }
+    }
+
+    fn exported_sizes(exporter: &InMemoryMetricExporter) -> Vec<usize> {
+        exporter
+            .get_finished_metrics()
+            .unwrap()
+            .iter()
+            .map(crate::metrics::export_batch::data_point_count)
+            .collect()
+    }
+
+    #[test]
+    fn max_export_batch_size_splits_a_collection() {
+        let exporter = InMemoryMetricExporter::default();
+        let reader = PeriodicReader::builder(exporter.clone())
+            .with_interval(Duration::from_secs(3600))
+            .with_max_export_batch_size(2)
+            .build();
+        let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
+        record_series(&meter_provider, 5);
+
+        meter_provider.force_flush().expect("flush should succeed");
+
+        assert_eq!(exported_sizes(&exporter), vec![2, 2, 1]);
+        let batches = exporter.get_finished_metrics().unwrap();
+        for batch in &batches {
+            let metric = batch
+                .scope_metrics()
+                .next()
+                .and_then(|sm| sm.metrics().next())
+                .expect("each batch has a metric");
+            assert_eq!(metric.name(), "requests");
+        }
+    }
+
+    #[test]
+    fn max_export_batch_size_keeps_working_across_collections() {
+        let exporter = InMemoryMetricExporter::default();
+        let reader = PeriodicReader::builder(exporter.clone())
+            .with_interval(Duration::from_secs(3600))
+            .with_max_export_batch_size(2)
+            .build();
+        let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
+        record_series(&meter_provider, 3);
+
+        meter_provider.force_flush().expect("flush should succeed");
+        meter_provider.force_flush().expect("flush should succeed");
+
+        assert_eq!(exported_sizes(&exporter), vec![2, 1, 2, 1]);
+    }
+
+    #[test]
+    fn max_export_batch_size_does_not_split_when_collection_fits() {
+        let exporter = InMemoryMetricExporter::default();
+        let reader = PeriodicReader::builder(exporter.clone())
+            .with_interval(Duration::from_secs(3600))
+            .with_max_export_batch_size(5)
+            .build();
+        let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
+        record_series(&meter_provider, 5);
+
+        meter_provider.force_flush().expect("flush should succeed");
+
+        assert_eq!(exported_sizes(&exporter), vec![5]);
+    }
+
+    #[test]
+    fn collection_is_exported_at_once_without_max_export_batch_size() {
+        let exporter = InMemoryMetricExporter::default();
+        let reader = PeriodicReader::builder(exporter.clone())
+            .with_interval(Duration::from_secs(3600))
+            .build();
+        let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
+        record_series(&meter_provider, 5);
+
+        meter_provider.force_flush().expect("flush should succeed");
+
+        assert_eq!(exported_sizes(&exporter), vec![5]);
+    }
+
+    #[test]
+    fn failed_batch_does_not_stop_the_remaining_batches() {
+        let exporter = MetricExporterThatFailsOnlyOnFirst::default();
+        let reader = PeriodicReader::builder(exporter.clone())
+            .with_interval(Duration::from_secs(3600))
+            .with_max_export_batch_size(2)
+            .build();
+        let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
+        record_series(&meter_provider, 5);
+
+        assert!(meter_provider.force_flush().is_err());
+        assert_eq!(exporter.get_count(), 3, "every batch must be attempted");
+    }
+
+    #[test]
+    fn zero_max_export_batch_size_is_ignored() {
+        let exporter = InMemoryMetricExporter::default();
+        let reader = PeriodicReader::builder(exporter.clone())
+            .with_interval(Duration::from_secs(3600))
+            .with_max_export_batch_size(0)
+            .build();
+        let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
+        record_series(&meter_provider, 5);
+
+        meter_provider.force_flush().expect("flush should succeed");
+
+        assert_eq!(exported_sizes(&exporter), vec![5]);
+    }
+
+    #[test]
+    fn max_export_batch_size_env_value_is_used_and_overridden() {
+        use super::PeriodicReaderBuilder;
+        use crate::metrics::export_batch::parse_max_batch_size;
+
+        // The resolved value of the variable is passed in directly so that no
+        // test has to change process-wide environment state.
+        let run = |env_value: Option<&str>, code_value: Option<usize>| {
+            let exporter = InMemoryMetricExporter::default();
+            let mut builder = PeriodicReaderBuilder::with_env_batch_size(
+                exporter.clone(),
+                parse_max_batch_size(env_value),
+            )
+            .with_interval(Duration::from_secs(3600));
+            if let Some(size) = code_value {
+                builder = builder.with_max_export_batch_size(size);
+            }
+            let meter_provider = SdkMeterProvider::builder()
+                .with_reader(builder.build())
+                .build();
+            record_series(&meter_provider, 5);
+            meter_provider.force_flush().expect("flush should succeed");
+            exported_sizes(&exporter)
+        };
+
+        assert_eq!(run(Some("2"), None), vec![2, 2, 1]);
+        assert_eq!(run(Some("2"), Some(4)), vec![4, 1], "code overrides env");
+        assert_eq!(run(Some("2"), Some(0)), vec![2, 2, 1], "zero keeps env");
+        assert_eq!(run(Some("0"), None), vec![5]);
+        assert_eq!(run(Some("many"), None), vec![5]);
+        assert_eq!(run(None, None), vec![5]);
     }
 }

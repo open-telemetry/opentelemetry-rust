@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Added `with_max_export_batch_size` and the `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE`
+  environment variable to both `PeriodicReader`s. A collection above the limit
+  is exported in several batches. ([#3903](https://github.com/open-telemetry/opentelemetry-rust/pull/3903))
 - Fixed the experimental async-runtime `PeriodicReader`, `BatchSpanProcessor`
   and `BatchLogProcessor` waiting two intervals before their first collection or
   flush. The ticker already delays before firing, so the extra skipped tick is
