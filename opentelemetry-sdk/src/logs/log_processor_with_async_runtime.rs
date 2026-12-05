@@ -130,7 +130,6 @@ impl<R: RuntimeChannel> BatchLogProcessor<R> {
             // Timer will take a reference to the current runtime, so its important we do this within the
             // runtime.spawn()
             let ticker = to_interval_stream(inner_runtime.clone(), config.scheduled_delay)
-                .skip(1) // The ticker is fired immediately, so we should skip the first one to align with the interval.
                 .map(|_| BatchMessage::Flush(None));
 
             let timeout_runtime = inner_runtime.clone();
