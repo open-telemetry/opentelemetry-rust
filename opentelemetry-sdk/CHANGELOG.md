@@ -35,7 +35,9 @@
   reads the system clock when the span is not recording.
   ([#3814](https://github.com/open-telemetry/opentelemetry-rust/pull/3814))
 - Fixed `TraceContextPropagator` to reject `traceparent` headers that do not
-  conform to [W3C Trace Context Level 2](https://www.w3.org/TR/trace-context-2/#traceparent-header)
+  conform to [W3C Trace Context Level 2](https://www.w3.org/TR/trace-context-2/#traceparent-header).
+  Requests carrying multiple `traceparent` headers are now also treated as invalid
+  and no parent context is extracted.
   ([#3821](https://github.com/open-telemetry/opentelemetry-rust/pull/3821))
 - Fixed `BatchSpanProcessor` and `BatchLogProcessor` shutdown reporting success
   when exporting the final queued telemetry failed.
