@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Fixed `jaeger_remote` `LeakyBucket` rate limiter discarding sub-second
+  elapsed intervals, double-bursting after idle periods, and accepting
+  negative or non-finite parameters.
 - Fixed the experimental async-runtime `PeriodicReader`, `BatchSpanProcessor`
   and `BatchLogProcessor` waiting two intervals before their first collection or
   flush. The ticker already delays before firing, so the extra skipped tick is
