@@ -60,11 +60,22 @@ where
     fn new(exporter: E, runtime: RT) -> Self {
         let interval = env::var(METRIC_EXPORT_INTERVAL_NAME)
             .ok()
-            .and_then(|v| v.parse().map(Duration::from_millis).ok())
+            .and_then(|v| v.parse().ok())
+            .filter(|millis: &u64| *millis > 0)
+            .map(Duration::from_millis)
             .unwrap_or(DEFAULT_INTERVAL);
+        // Per the spec, a timeout of 0 means no timeout, which in practice is
+        // the longest possible duration.
         let timeout = env::var(METRIC_EXPORT_TIMEOUT_NAME)
             .ok()
-            .and_then(|v| v.parse().map(Duration::from_millis).ok())
+            .and_then(|v| v.parse().ok())
+            .map(|millis: u64| {
+                if millis == 0 {
+                    Duration::MAX
+                } else {
+                    Duration::from_millis(millis)
+                }
+            })
             .unwrap_or(DEFAULT_TIMEOUT);
 
         PeriodicReaderBuilder {
@@ -461,6 +472,23 @@ mod tests {
     use opentelemetry::metrics::MeterProvider;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    #[cfg(feature = "rt-tokio")]
+    fn zero_interval_uses_default_and_zero_timeout_means_no_timeout() {
+        temp_env::with_vars(
+            [
+                (super::METRIC_EXPORT_INTERVAL_NAME, Some("0")),
+                (super::METRIC_EXPORT_TIMEOUT_NAME, Some("0")),
+            ],
+            || {
+                let builder =
+                    PeriodicReader::builder(InMemoryMetricExporter::default(), runtime::Tokio);
+                assert_eq!(builder.interval, super::DEFAULT_INTERVAL);
+                assert_eq!(builder.timeout, Duration::MAX);
+            },
+        );
+    }
 
     #[test]
     #[cfg(feature = "rt-tokio-current-thread")]
