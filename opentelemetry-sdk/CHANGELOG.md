@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Fixed `ResourceBuilder::with_schema_url` inverting attribute merge
+  precedence against prior builder attributes and fixed `Resource::from_detectors`
+  dropping schema URLs returned by detectors.
 - Fixed the experimental async-runtime `PeriodicReader`, `BatchSpanProcessor`
   and `BatchLogProcessor` waiting two intervals before their first collection or
   flush. The ticker already delays before firing, so the extra skipped tick is
