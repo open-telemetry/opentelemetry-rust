@@ -5,6 +5,12 @@
 - Fixed `ResourceBuilder::with_schema_url` inverting attribute merge
   precedence against prior builder attributes and fixed `Resource::from_detectors`
   dropping schema URLs returned by detectors.
+- Fixed the experimental async-runtime `PeriodicReader`, `BatchSpanProcessor`
+  and `BatchLogProcessor` waiting two intervals before their first collection or
+  flush. The ticker already delays before firing, so the extra skipped tick is
+  removed and the first export happens after one interval, matching the
+  thread-based processors.
+  ([#3897](https://github.com/open-telemetry/opentelemetry-rust/issues/3897))
 - Improved metrics measurement performance by speeding up attribute set
   lookups (faster `KeyValue` equality and boxed attribute keys).
   ([#3787](https://github.com/open-telemetry/opentelemetry-rust/pull/3787))
