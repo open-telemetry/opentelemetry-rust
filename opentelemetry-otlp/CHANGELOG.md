@@ -2,6 +2,11 @@
 
 ## vNext
 
+- Fix headers and gRPC metadata set through the builder being overridden by
+  `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_<SIGNAL>_HEADERS`. When
+  the same header name is set in both places, the value set in code now wins,
+  as documented. Headers that only appear in the environment are still sent.
+  ([#3899](https://github.com/open-telemetry/opentelemetry-rust/pull/3899))
 - Update `zstd` dependency version to 0.14.3, which addresses
   [RUSTSEC-2026-0391](https://rustsec.org/advisories/RUSTSEC-2026-0391).
   The `zstd-http` feature does not use the affected functions.

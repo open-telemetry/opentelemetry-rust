@@ -595,10 +595,12 @@ fn merge_metadata_with_headers_from_env(
     if headers_from_env.is_empty() {
         metadata
     } else {
-        let mut existing_headers: HeaderMap = metadata.into_headers();
-        existing_headers.extend(headers_from_env);
+        // Metadata set through the builder takes precedence over the
+        // environment, so it is applied last.
+        let mut merged: HeaderMap = headers_from_env;
+        merged.extend(metadata.into_headers());
 
-        MetadataMap::from_headers(existing_headers)
+        MetadataMap::from_headers(merged)
     }
 }
 
@@ -1049,7 +1051,34 @@ mod tests {
                     result.get("foo").unwrap(),
                     MetadataValue::from_static("bar")
                 );
-                assert_eq!(result.get("k1").unwrap(), MetadataValue::from_static("v1"));
+                assert_eq!(result.get("k1").unwrap(), MetadataValue::from_static("v0"));
+                assert_eq!(result.get("k2").unwrap(), MetadataValue::from_static("v2"));
+            },
+        );
+    }
+
+    #[test]
+    fn test_metadata_set_in_code_wins_over_env_headers() {
+        run_env_test(
+            vec![(
+                OTEL_EXPORTER_OTLP_TRACES_HEADERS,
+                "authorization=from-env,k2=v2",
+            )],
+            || {
+                let (headers_from_env, _) =
+                    super::parse_headers_from_env(OTEL_EXPORTER_OTLP_TRACES_HEADERS);
+
+                let mut metadata = MetadataMap::new();
+                metadata.insert("authorization", "from-code".parse().unwrap());
+
+                let result =
+                    super::merge_metadata_with_headers_from_env(metadata, headers_from_env);
+
+                assert_eq!(
+                    result.get("authorization").unwrap(),
+                    MetadataValue::from_static("from-code")
+                );
+                assert_eq!(result.get_all("authorization").iter().count(), 1);
                 assert_eq!(result.get("k2").unwrap(), MetadataValue::from_static("v2"));
             },
         );
