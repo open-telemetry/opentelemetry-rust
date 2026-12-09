@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Fixed `jaeger_remote` `LeakyBucket` rate limiter discarding sub-second
+  elapsed intervals, double-bursting after idle periods, and accepting
+  negative or non-finite parameters.
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
