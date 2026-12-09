@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Fixed `ResourceBuilder::with_schema_url` inverting attribute merge
+  precedence against prior builder attributes and fixed `Resource::from_detectors`
+  dropping schema URLs returned by detectors.
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
