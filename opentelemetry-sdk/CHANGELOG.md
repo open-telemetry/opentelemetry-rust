@@ -2,6 +2,12 @@
 
 ## vNext
 
+- `EnvResourceDetector` now percent-decodes attribute keys and values read from
+  `OTEL_RESOURCE_ATTRIBUTES`, as required by the Resource SDK specification.
+  For example, `OTEL_RESOURCE_ATTRIBUTES=key=hello%20world` now yields the
+  value `hello world`. If a key or value does not percent-decode to valid
+  UTF-8, the whole variable is ignored and a warning is logged.
+  ([#857](https://github.com/open-telemetry/opentelemetry-rust/issues/857))
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
