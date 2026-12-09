@@ -1318,6 +1318,24 @@ mod tests {
     }
 
     #[test]
+    fn zero_is_counted_without_a_bucket() {
+        let mut dp = ExpoHistogramDataPoint::<f64>::new(&BucketConfig {
+            max_size: 4,
+            max_scale: EXPO_MAX_SCALE,
+        });
+        dp.record(0.0);
+        dp.record(-0.0);
+
+        assert_eq!(dp.zero_count, 2);
+        assert_eq!(dp.count, 2);
+        assert_eq!(dp.min, 0.0);
+        assert_eq!(dp.max, 0.0);
+        assert_eq!(dp.sum, 0.0);
+        assert!(dp.pos_buckets.counts.is_empty());
+        assert!(dp.neg_buckets.counts.is_empty());
+    }
+
+    #[test]
     fn sub_normal() {
         let want = ExpoHistogramDataPoint {
             max_size: 4,
