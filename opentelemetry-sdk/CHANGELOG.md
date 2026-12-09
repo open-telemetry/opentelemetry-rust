@@ -2,6 +2,11 @@
 
 ## vNext
 
+- Fixed metric data points sometimes being exported with duplicate attribute
+  keys, or with attributes in the caller's order instead of sorted order, when
+  a measurement repeated a key or listed its attributes unsorted. Collection now
+  always exports the deduplicated, sorted attribute set.
+
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
