@@ -2,57 +2,21 @@ use opentelemetry::KeyValue;
 
 use crate::metrics::data::{self, AggregatedMetrics, MetricData, SumDataPoint};
 use crate::metrics::Temporality;
-#[cfg(feature = "experimental_metrics_bound_instruments")]
-use std::sync::atomic::Ordering;
-#[cfg(feature = "experimental_metrics_bound_instruments")]
-use std::sync::Arc;
 
 use super::aggregate::{AggregateTimeInitiator, AttributeSetFilter};
 #[cfg(feature = "experimental_metrics_bound_instruments")]
-use super::Aggregator;
-use super::{last_value::Assign, sort_and_dedup, AtomicTracker, Number, ValueMap};
+use super::sum::BoundSumHandle;
+use super::{sort_and_dedup, sum::Increment, AtomicTracker, Number, ValueMap};
 use super::{AttributeBuildHasher, SharedFactory};
 #[cfg(feature = "experimental_metrics_bound_instruments")]
-use super::{BoundMeasure, NoopBoundMeasure, TrackerEntry};
+use super::{BoundMeasure, NoopBoundMeasure};
 use super::{ComputeAggregation, Measure};
 use std::collections::hash_map::RandomState;
 use std::{collections::HashMap, sync::Mutex};
 
-/// Pre-bound precomputed-sum handle. Writes go directly to a fixed
-/// `TrackerEntry`. PrecomputedSum is used by asynchronous instruments
-/// (ObservableCounter / ObservableUpDownCounter), which do not expose `bind()`
-/// to user code, so this impl exists to satisfy the `Measure` trait and is
-/// not reachable via the public API today. The implementation mirrors
-/// `BoundLastValueHandle` since both share the `Assign<T>` aggregator.
-#[cfg(feature = "experimental_metrics_bound_instruments")]
-struct BoundPrecomputedSumHandle<T: Number> {
-    tracker: Arc<TrackerEntry<Assign<T>>>,
-}
-
-#[cfg(feature = "experimental_metrics_bound_instruments")]
-impl<T: Number> BoundMeasure<T> for BoundPrecomputedSumHandle<T> {
-    fn call(&self, measurement: T) {
-        // Mirror unbound PrecomputedSum::call: ignore NaN and infinity so a bad
-        // value can't get cached in `reported` and poison the delta computed
-        // against the next valid measurement.
-        if !measurement.into_float().is_finite() {
-            return;
-        }
-        self.tracker.aggregator.update(measurement);
-        self.tracker.has_been_updated.store(true, Ordering::Release);
-    }
-}
-
-#[cfg(feature = "experimental_metrics_bound_instruments")]
-impl<T: Number> Drop for BoundPrecomputedSumHandle<T> {
-    fn drop(&mut self) {
-        self.tracker.bound_count.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
 /// Summarizes a set of pre-computed sums as their arithmetic sum.
 pub(crate) struct PrecomputedSum<T: Number, S = RandomState> {
-    value_map: ValueMap<Assign<T>, S>,
+    value_map: ValueMap<Increment<T>, S>,
     init_time: AggregateTimeInitiator,
     temporality: Temporality,
     filter: AttributeSetFilter,
@@ -199,7 +163,7 @@ where
             bound_attrs = filtered.to_vec();
         });
         match self.value_map.bind(&bound_attrs) {
-            Some(tracker) => Box::new(BoundPrecomputedSumHandle { tracker }),
+            Some(tracker) => Box::new(BoundSumHandle { tracker }),
             None => Box::new(NoopBoundMeasure::new()),
         }
     }
@@ -309,6 +273,7 @@ mod tests {
     use super::*;
     use crate::metrics::data::{AggregatedMetrics, MetricData, Sum};
     use std::sync::atomic::Ordering;
+    use std::sync::Arc;
 
     fn extract_sum(agg: AggregatedMetrics) -> Sum<u64> {
         match agg {
@@ -334,7 +299,7 @@ mod tests {
         let attrs = [KeyValue::new("k", "v")];
         let bound = Measure::bind(&pre_sum, &attrs);
 
-        bound.call(99); // PrecomputedSum semantics: each call assigns the absolute value
+        bound.call(99);
 
         let (count, agg) = ComputeAggregation::call(&pre_sum, None);
         assert_eq!(count, 1);

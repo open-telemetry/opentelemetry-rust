@@ -2,6 +2,14 @@
 
 ## vNext
 
+- Fix `ObservableCounter` and `ObservableUpDownCounter` keeping only the last
+  observation when several observations in one collection share an attribute
+  set. This happens when a View drops attributes, at the cardinality overflow
+  attribute set, and with duplicate instrument registrations. The observations
+  are now summed, as the spec requires for spatial reaggregation. Callbacks now
+  only update the aggregators of the reader that is collecting, so readers no
+  longer receive observations made for each other.
+  ([#2005](https://github.com/open-telemetry/opentelemetry-rust/issues/2005))
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
