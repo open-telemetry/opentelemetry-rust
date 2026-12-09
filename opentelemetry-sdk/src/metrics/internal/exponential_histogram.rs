@@ -185,15 +185,18 @@ fn scale_change(max_size: i32, bin: i32, start_bin: i32, length: i32) -> u32 {
         return 0;
     }
 
-    let mut low = start_bin;
-    let mut high = bin;
+    // At the maximum scale the bins of the smallest subnormal and of the
+    // largest finite `f64` are more than `i32::MAX` apart, so the span is
+    // computed in `i64`.
+    let mut low = i64::from(start_bin);
+    let mut high = i64::from(bin);
     if start_bin >= bin {
-        low = bin;
-        high = start_bin + length - 1;
+        low = i64::from(bin);
+        high = i64::from(start_bin) + i64::from(length) - 1;
     }
 
     let mut count = 0u32;
-    while high - low >= max_size {
+    while high - low >= i64::from(max_size) {
         low >>= 1;
         high >>= 1;
         count += 1;
@@ -1288,6 +1291,50 @@ mod tests {
                 test.args.length,
             );
             assert_eq!(got, test.want, "incorrect scale change, {}", test.name);
+        }
+    }
+
+    #[test]
+    fn scale_change_full_f64_range_at_max_scale() {
+        // The smallest subnormal and the largest finite f64 are more than
+        // i32::MAX bins apart at the maximum scale.
+        let dp = ExpoHistogramDataPoint::<f64>::new(&BucketConfig {
+            max_size: 160,
+            max_scale: EXPO_MAX_SCALE,
+        });
+        let low = dp.get_bin(f64::from_bits(1));
+        let high = dp.get_bin(f64::MAX);
+        assert!(high.checked_sub(low).is_none());
+
+        // 2098 distinct exponents have to fit into 160 buckets.
+        assert_eq!(scale_change(160, high, low, 1), 24);
+        assert_eq!(scale_change(160, low, high, 1), 24);
+    }
+
+    #[test]
+    fn record_full_f64_range_at_max_scale() {
+        for values in [
+            [f64::from_bits(1), f64::MAX],
+            [f64::MAX, f64::from_bits(1)],
+            [-f64::from_bits(1), -f64::MAX],
+        ] {
+            let mut dp = ExpoHistogramDataPoint::<f64>::new(&BucketConfig {
+                max_size: 160,
+                max_scale: EXPO_MAX_SCALE,
+            });
+            for v in values {
+                dp.record(v);
+            }
+
+            let buckets = if values[0] < 0.0 {
+                &dp.neg_buckets
+            } else {
+                &dp.pos_buckets
+            };
+            assert_eq!(dp.scale, -4, "{values:?}");
+            assert_eq!(dp.count, 2, "{values:?}");
+            assert_eq!(buckets.counts.iter().sum::<u64>(), 2, "{values:?}");
+            assert!(buckets.counts.len() <= 160, "{values:?}");
         }
     }
 
