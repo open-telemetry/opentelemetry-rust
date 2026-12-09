@@ -89,19 +89,10 @@ impl<T: Number> ExpoHistogramDataPoint<T> {
     ///
     /// It will rescale the buckets if needed.
     fn record(&mut self, v: T) {
-        self.count += 1;
-
-        if v < self.min {
-            self.min = v;
-        }
-        if v > self.max {
-            self.max = v;
-        }
-        self.sum += v;
-
         let abs_v = v.into_float().abs();
 
         if abs_v == 0.0 {
+            self.record_stats(v);
             self.zero_count += 1;
             return;
         }
@@ -152,11 +143,28 @@ impl<T: Number> ExpoHistogramDataPoint<T> {
             bin = self.get_bin(abs_v);
         }
 
+        // Only count the measurement once it is known to land in a bucket, so
+        // that `count` always equals the sum of all bucket counts.
+        self.record_stats(v);
+
         if v_is_negative {
             self.neg_buckets.record(bin)
         } else {
             self.pos_buckets.record(bin)
         }
+    }
+
+    /// Updates count, min, max and sum for a measurement that is being kept.
+    fn record_stats(&mut self, v: T) {
+        self.count += 1;
+
+        if v < self.min {
+            self.min = v;
+        }
+        if v > self.max {
+            self.max = v;
+        }
+        self.sum += v;
     }
 
     /// the bin `v` should be recorded into.
@@ -1289,6 +1297,24 @@ mod tests {
             );
             assert_eq!(got, test.want, "incorrect scale change, {}", test.name);
         }
+    }
+
+    #[test]
+    fn scale_underflow_drops_whole_measurement() {
+        // A single bucket cannot hold both values at any supported scale, so
+        // the second measurement is dropped.
+        let mut dp = ExpoHistogramDataPoint::<f64>::new(&BucketConfig {
+            max_size: 1,
+            max_scale: EXPO_MAX_SCALE,
+        });
+        dp.record(f64::MAX);
+        dp.record(f64::MIN_POSITIVE);
+
+        assert_eq!(dp.pos_buckets.counts, vec![1]);
+        assert_eq!(dp.count, 1);
+        assert_eq!(dp.min, f64::MAX);
+        assert_eq!(dp.max, f64::MAX);
+        assert_eq!(dp.sum, f64::MAX);
     }
 
     #[test]

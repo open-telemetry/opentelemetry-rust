@@ -2,6 +2,10 @@
 
 ## vNext
 
+- Fix the `Base2ExponentialHistogram` aggregation counting measurements it
+  drops because they cannot fit into `max_size` buckets at any supported scale.
+  They no longer contribute to `count`, `sum`, `min` and `max`, so `count`
+  again equals the sum of the bucket counts.
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
