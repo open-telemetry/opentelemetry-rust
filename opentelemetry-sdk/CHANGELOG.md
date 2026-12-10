@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Added `BatchSpanProcessor::queued_spans_count()` and
+  `BatchSpanProcessor::dropped_spans_count()` to expose the number of spans
+  pending export and the total number of spans dropped due to a full queue.
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
