@@ -421,6 +421,57 @@
 //! # }
 //! ```
 //!
+//! ### Dynamic gRPC load balancing
+//!
+//! Pass a balanced Tonic channel to the exporter to distribute trace batches across
+//! collectors. Create the channel inside a running Tokio runtime and keep that
+//! runtime alive while exporting. The application owns endpoint discovery and can
+//! add or remove collectors through the channel's update sender without rebuilding
+//! the exporter. Configure connection options, including TLS for HTTPS, on each
+//! endpoint.
+//!
+//! ```no_run
+//! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+//! # #[cfg(all(feature = "trace", feature = "grpc-tonic"))]
+//! # {
+//! use opentelemetry_otlp::{WithExportConfig, WithTonicConfig};
+//! use std::time::Duration;
+//! use tonic::transport::{channel::Change, Channel, Endpoint};
+//!
+//! let timeout = Duration::from_secs(5);
+//! let (channel, updates) = Channel::balance_channel(16);
+//! for (key, uri) in [
+//!     ("collector-a", "http://collector-a:4317"),
+//!     ("collector-b", "http://collector-b:4317"),
+//! ] {
+//!     updates
+//!         .send(Change::Insert(key, Endpoint::from_static(uri).timeout(timeout)))
+//!         .await?;
+//! }
+//!
+//! let exporter = opentelemetry_otlp::SpanExporter::builder()
+//!     .with_tonic()
+//!     .with_channel(channel)
+//!     .with_timeout(timeout)
+//!     .build()?;
+//! let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
+//!     .with_batch_exporter(exporter)
+//!     .build();
+//!
+//! // Send updates when the set of discovered collectors changes.
+//! updates
+//!     .send(Change::Insert(
+//!         "collector-c",
+//!         Endpoint::from_static("http://collector-c:4317").timeout(timeout),
+//!     ))
+//!     .await?;
+//! updates.send(Change::Remove("collector-a")).await?;
+//! # drop(provider);
+//! # }
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! ### gRPC interceptors
 //!
 //! Use `with_interceptor` to modify every outbound gRPC request — useful for injecting
