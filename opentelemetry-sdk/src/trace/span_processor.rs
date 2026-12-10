@@ -755,6 +755,23 @@ impl BatchSpanProcessor {
         }
     }
 
+    /// Returns the number of spans accepted by this processor that have not
+    /// yet been exported.
+    ///
+    /// This includes spans waiting in the queue as well as spans in a batch
+    /// that is currently being exported.
+    pub fn queued_spans_count(&self) -> usize {
+        self.current_batch_size.load(Ordering::Relaxed)
+    }
+
+    /// Returns the total number of spans dropped because the queue was full,
+    /// over the lifetime of this processor.
+    ///
+    /// Spans ended after the processor has been shut down are not included.
+    pub fn dropped_spans_count(&self) -> usize {
+        self.dropped_spans_count.load(Ordering::Relaxed)
+    }
+
     // This method gets up to `max_export_batch_size` amount of spans from the channel and exports them.
     // It returns the result of the export operation.
     // It expects the spans vec to be empty when it's called.
@@ -1867,11 +1884,11 @@ mod tests {
             processor.on_end(FinishedSpan::borrowed(&create_test_span("overflow")));
         }
 
-        assert_eq!(processor.dropped_spans_count.load(Ordering::Relaxed), 2);
+        assert_eq!(processor.dropped_spans_count(), 2);
         // 4 spans in-flight in the blocked export (not yet subtracted) plus
         // 4 spans queued. Without the queue-full revert this would read 10.
         assert_eq!(
-            processor.current_batch_size.load(Ordering::Relaxed),
+            processor.queued_spans_count(),
             8,
             "dropped spans must not remain counted as pending"
         );
@@ -1888,7 +1905,7 @@ mod tests {
             "all spans that entered the queue must be exported"
         );
         assert_eq!(
-            processor.current_batch_size.load(Ordering::Relaxed),
+            processor.queued_spans_count(),
             0,
             "counter should settle to zero; a leftover value indicates the \
              queue-full path did not revert its increment"
