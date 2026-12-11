@@ -2020,9 +2020,167 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case(Temporality::Delta)]
+    #[case(Temporality::Cumulative)]
+    fn observable_counter_aggregation_overflow(#[case] temporality: Temporality) {
+        let mut test_context = TestContext::new(temporality);
+        let _observable_counter = test_context
+            .meter()
+            .u64_observable_counter("my_observable_counter")
+            .with_callback(|observer| {
+                for v in 0..2000 {
+                    observer.observe(100, &[KeyValue::new("A", v.to_string())]);
+                }
+
+                // All of the below go into overflow.
+                observer.observe(100, &[KeyValue::new("A", "foo")]);
+                observer.observe(100, &[KeyValue::new("A", "another")]);
+                observer.observe(100, &[KeyValue::new("A", "yet_another")]);
+            })
+            .build();
+
+        test_context.flush_metrics();
+
+        let MetricData::Sum(sum) =
+            test_context.get_aggregation::<u64>("my_observable_counter", None)
+        else {
+            unreachable!()
+        };
+        let data_point =
+            find_overflow_sum_datapoint(&sum.data_points).expect("overflow point expected");
+        assert_eq!(data_point.value, 300);
+    }
+
+    #[test]
+    fn observable_counter_with_multiple_readers() {
+        let exporters = [
+            InMemoryMetricExporter::default(),
+            InMemoryMetricExporter::default(),
+        ];
+        let meter_provider = SdkMeterProvider::builder()
+            .with_periodic_exporter(exporters[0].clone())
+            .with_periodic_exporter(exporters[1].clone())
+            .build();
+        let _observable_counter = meter_provider
+            .meter("test")
+            .u64_observable_counter("my_observable_counter")
+            .with_callback(|observer| observer.observe(100, &[KeyValue::new("key", "value")]))
+            .build();
+
+        meter_provider.force_flush().unwrap();
+
+        for exporter in exporters {
+            let resource_metrics = exporter
+                .get_finished_metrics()
+                .expect("metrics are expected to be exported.");
+            let metric = &resource_metrics[0].scope_metrics[0].metrics[0];
+            let MetricData::Sum(sum) = u64::extract_metrics_data_ref(&metric.data)
+                .expect("Sum aggregation expected for ObservableCounter instruments by default")
+            else {
+                unreachable!()
+            };
+            assert_eq!(sum.data_points.len(), 1);
+            assert_eq!(sum.data_points[0].value, 100);
+        }
+    }
+
+    #[cfg(feature = "spec_unstable_metrics_views")]
+    #[test]
+    fn observable_counter_delta_when_view_drops_attributes_and_a_source_disappears() {
+        use opentelemetry::Key;
+
+        let view = |i: &Instrument| {
+            if i.name == "my_observable_counter" {
+                Stream::builder()
+                    .with_allowed_attribute_keys(vec![Key::new("service")])
+                    .build()
+                    .ok()
+            } else {
+                None
+            }
+        };
+        let mut test_context = TestContext::new_with_view(Temporality::Delta, view);
+        let observations = Arc::new(Mutex::new(vec![]));
+        let callback_observations = Arc::clone(&observations);
+        let _observable_counter = test_context
+            .meter()
+            .u64_observable_counter("my_observable_counter")
+            .with_callback(move |observer| {
+                for &(pid, value) in callback_observations.lock().unwrap().iter() {
+                    observer.observe(
+                        value,
+                        &[KeyValue::new("service", "api"), KeyValue::new("pid", pid)],
+                    );
+                }
+            })
+            .build();
+
+        // The view merges both processes into one data point. When process A
+        // exits, the delta must come from process B alone: 6 - 5.
+        for (current_observations, expected_delta) in
+            [(vec![("A", 100), ("B", 5)], 105), (vec![("B", 6)], 1)]
+        {
+            *observations.lock().unwrap() = current_observations;
+            test_context.flush_metrics();
+
+            let MetricData::Sum(sum) =
+                test_context.get_aggregation::<u64>("my_observable_counter", None)
+            else {
+                unreachable!()
+            };
+            assert_eq!(sum.data_points.len(), 1);
+            assert_eq!(sum.data_points[0].value, expected_delta);
+            test_context.reset_metrics();
+        }
+    }
+
+    #[cfg(feature = "spec_unstable_metrics_views")]
+    #[test]
+    fn observable_counter_delta_when_a_source_leaves_the_overflow_attribute_set() {
+        let view = |i: &Instrument| {
+            if i.name == "my_observable_counter" {
+                Stream::builder().with_cardinality_limit(1).build().ok()
+            } else {
+                None
+            }
+        };
+        let mut test_context = TestContext::new_with_view(Temporality::Delta, view);
+        let observations = Arc::new(Mutex::new(vec![]));
+        let callback_observations = Arc::clone(&observations);
+        let _observable_counter = test_context
+            .meter()
+            .u64_observable_counter("my_observable_counter")
+            .with_callback(move |observer| {
+                for &(source, value) in callback_observations.lock().unwrap().iter() {
+                    observer.observe(value, &[KeyValue::new("source", source)]);
+                }
+            })
+            .build();
+
+        // "s2" and "s3" overflow. When "s2" stops reporting, the overflow
+        // delta must come from "s3" alone: 31 - 30.
+        for (current_observations, expected_overflow_delta) in [
+            (vec![("s1", 10), ("s2", 20), ("s3", 30)], 50),
+            (vec![("s1", 11), ("s3", 31)], 1),
+        ] {
+            *observations.lock().unwrap() = current_observations;
+            test_context.flush_metrics();
+
+            let MetricData::Sum(sum) =
+                test_context.get_aggregation::<u64>("my_observable_counter", None)
+            else {
+                unreachable!()
+            };
+            let overflow =
+                find_overflow_sum_datapoint(&sum.data_points).expect("overflow point expected");
+            assert_eq!(overflow.value, expected_overflow_delta);
+            test_context.reset_metrics();
+        }
+    }
+
     #[cfg(feature = "spec_unstable_metrics_views")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    #[ignore = "Spatial aggregation is not yet implemented."]
     async fn spatial_aggregation_when_view_drops_attributes_observable_counter() {
         // cargo test metrics::tests::spatial_aggregation_when_view_drops_attributes_observable_counter --features=testing
 
@@ -2093,7 +2251,6 @@ mod tests {
 
         // Expecting 1 time-series only, as the view drops all attributes resulting
         // in a single time-series.
-        // This is failing today, due to lack of support for spatial aggregation.
         assert_eq!(sum.data_points.len(), 1);
 
         // find and validate the single datapoint
@@ -2177,7 +2334,6 @@ mod tests {
 
         // Expecting 1 time-series only, as the view drops all attributes resulting
         // in a single time-series.
-        // This is failing today, due to lack of support for spatial aggregation.
         assert_eq!(sum.data_points.len(), 1);
         // find and validate the single datapoint
         let data_point = &sum.data_points[0];
