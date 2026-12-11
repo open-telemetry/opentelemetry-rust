@@ -195,8 +195,11 @@ where
             new_tracker.aggregator.update(value);
             new_tracker.has_been_updated.store(true, Ordering::Release);
 
-            // Insert tracker with the attributes in the provided and sorted orders
-            trackers.insert(Box::from(attributes), new_tracker.clone());
+            // Insert tracker with the attributes in the sorted order, and in the provided
+            // order when that differs
+            if !is_sorted_and_deduped(attributes) {
+                trackers.insert(Box::from(attributes), new_tracker.clone());
+            }
             trackers.insert(sorted_attrs.into_boxed_slice(), new_tracker);
 
             self.count.fetch_add(1, Ordering::SeqCst);
@@ -275,7 +278,7 @@ where
             // Insert with both the original and sorted orderings so subsequent
             // unbound measure() calls hit the fast path regardless of attr order.
             // Mirrors `measure()`'s insert pattern.
-            if original != sorted_attrs.as_slice() {
+            if !is_sorted_and_deduped(original) {
                 trackers.insert(Box::from(original), new_tracker.clone());
             }
             trackers.insert(sorted_attrs.into_boxed_slice(), new_tracker.clone());
@@ -451,8 +454,8 @@ fn prepare_data<T>(data: &mut Vec<T>, list_len: usize) {
     }
 }
 
-/// Each tracker is keyed by its sorted and deduplicated attributes, and possibly also by
-/// the caller's original order. Collection must export only the former.
+/// True for exactly one key of each tracker: its sorted, deduplicated attributes.
+/// Use this, not `==`, to decide whether to also store the caller's order: `NaN != NaN`.
 fn is_sorted_and_deduped(attributes: &[KeyValue]) -> bool {
     attributes.windows(2).all(|pair| pair[0].key < pair[1].key)
 }
@@ -974,6 +977,40 @@ mod tests {
                 "exported non-canonical attributes: {exported:?}"
             );
         }
+    }
+
+    #[test]
+    fn nan_attribute_is_exported_once() {
+        let new_measured_map = || {
+            let value_map = ValueMap::<Assign<i64>>::new((), 100, Arc::new(RandomState::new));
+            value_map.measure(1, &[KeyValue::new("k", f64::NAN)]);
+            value_map
+        };
+
+        let mut readonly = Vec::new();
+        new_measured_map().collect_readonly(&mut readonly, |attrs, _| attrs);
+        let mut reset = Vec::new();
+        new_measured_map().collect_and_reset(&mut reset, |attrs, _| attrs);
+        let mut drained = Vec::new();
+        new_measured_map().drain_and_reset(&mut drained, |attrs, _| attrs);
+
+        assert_eq!(readonly.len(), 1);
+        assert_eq!(reset.len(), 1);
+        assert_eq!(drained.len(), 1);
+    }
+
+    #[cfg(feature = "experimental_metrics_bound_instruments")]
+    #[test]
+    fn evicting_unbound_nan_attribute_decrements_count_once() {
+        let value_map = ValueMap::<Assign<i64>>::new((), 100, Arc::new(RandomState::new));
+        let tracker = value_map
+            .bind(&[KeyValue::new("k", f64::NAN)])
+            .expect("trackers lock is not poisoned");
+        tracker.bound_count.fetch_sub(1, Ordering::Relaxed);
+
+        value_map.collect_and_reset(&mut Vec::new(), |attrs, _| attrs);
+
+        assert_eq!(value_map.count.load(Ordering::SeqCst), 0);
     }
 
     /// When the trackers `RwLock` is poisoned, `bind()` cannot safely insert or
