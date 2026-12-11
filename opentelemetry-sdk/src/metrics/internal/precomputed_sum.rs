@@ -2,26 +2,159 @@ use opentelemetry::KeyValue;
 
 use crate::metrics::data::{self, AggregatedMetrics, MetricData, SumDataPoint};
 use crate::metrics::Temporality;
+#[cfg(feature = "experimental_metrics_bound_instruments")]
+use std::sync::atomic::Ordering;
 
 use super::aggregate::{AggregateTimeInitiator, AttributeSetFilter};
-#[cfg(feature = "experimental_metrics_bound_instruments")]
-use super::sum::BoundSumHandle;
-use super::{sort_and_dedup, sum::Increment, AtomicTracker, Number, ValueMap};
+use super::{sort_and_dedup, Aggregator, AtomicTracker, AtomicallyUpdate, Number, ValueMap};
 use super::{AttributeBuildHasher, SharedFactory};
 #[cfg(feature = "experimental_metrics_bound_instruments")]
-use super::{BoundMeasure, NoopBoundMeasure};
+use super::{BoundMeasure, NoopBoundMeasure, TrackerEntry};
 use super::{ComputeAggregation, Measure};
-use std::collections::hash_map::RandomState;
-use std::{collections::HashMap, sync::Mutex};
+use std::collections::hash_map::{Entry, RandomState};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+/// An observed value, paired with the value its source reported in the
+/// previous collection when this is the source's first observation in the
+/// current one.
+#[derive(Clone, Copy)]
+struct Observation<T> {
+    value: T,
+    previous_value: T,
+}
+
+/// The observations that a collection gathered for one attribute set.
+struct ObservedSum<T: AtomicallyUpdate<T>> {
+    sum: T::AtomicTracker,
+    previous_sum: T::AtomicTracker,
+}
+
+impl<T: Number> ObservedSum<T> {
+    fn delta(&self) -> T {
+        self.sum.get_value() - self.previous_sum.get_value()
+    }
+}
+
+impl<T: Number> Aggregator for ObservedSum<T> {
+    type InitConfig = ();
+    type PreComputedValue = Observation<T>;
+
+    fn create(_init: &()) -> Self {
+        Self {
+            sum: T::new_atomic_tracker(T::default()),
+            previous_sum: T::new_atomic_tracker(T::default()),
+        }
+    }
+
+    fn update(&self, observation: Observation<T>) {
+        self.sum.add(observation.value);
+        self.previous_sum.add(observation.previous_value);
+    }
+
+    fn clone_and_reset(&self, _: &()) -> Self {
+        Self {
+            sum: T::new_atomic_tracker(self.sum.get_and_reset_value()),
+            previous_sum: T::new_atomic_tracker(self.previous_sum.get_and_reset_value()),
+        }
+    }
+}
+
+/// The values each source attribute set reported, keyed before a View or the
+/// cardinality limit merges sources, so that deltas are taken per source.
+#[derive(Default)]
+struct SourceValues<T> {
+    previous: HashMap<Vec<KeyValue>, T>,
+    current: HashMap<Vec<KeyValue>, T>,
+}
+
+impl<T: Number> SourceValues<T> {
+    fn observe(&mut self, source: &[KeyValue], value: T) -> Observation<T> {
+        let previous_value = match self.current.entry(sort_and_dedup(source)) {
+            Entry::Occupied(mut entry) => {
+                *entry.get_mut() += value;
+                T::default()
+            }
+            Entry::Vacant(entry) => {
+                let previous_value = self.previous.get(entry.key()).copied();
+                entry.insert(value);
+                previous_value.unwrap_or_default()
+            }
+        };
+        Observation {
+            value,
+            previous_value,
+        }
+    }
+
+    fn start_next_collection(&mut self) {
+        self.previous = std::mem::take(&mut self.current);
+    }
+}
+
+/// Turns `value` into an observation, tracking its source when deltas are
+/// computed per source.
+fn to_observation<T: Number>(
+    source_values: Option<&Mutex<SourceValues<T>>>,
+    source: &[KeyValue],
+    value: T,
+) -> Option<Observation<T>> {
+    match source_values {
+        Some(source_values) => Some(source_values.lock().ok()?.observe(source, value)),
+        None => Some(Observation {
+            value,
+            previous_value: T::default(),
+        }),
+    }
+}
+
+/// Pre-bound precomputed-sum handle. Writes go directly to a fixed
+/// `TrackerEntry`. PrecomputedSum is used by asynchronous instruments
+/// (ObservableCounter / ObservableUpDownCounter), which do not expose `bind()`
+/// to user code, so this impl exists to satisfy the `Measure` trait and is
+/// not reachable via the public API today.
+#[cfg(feature = "experimental_metrics_bound_instruments")]
+struct BoundPrecomputedSumHandle<T: Number> {
+    tracker: Arc<TrackerEntry<ObservedSum<T>>>,
+    source: Vec<KeyValue>,
+    source_values: Option<Arc<Mutex<SourceValues<T>>>>,
+}
+
+#[cfg(feature = "experimental_metrics_bound_instruments")]
+impl<T: Number> BoundMeasure<T> for BoundPrecomputedSumHandle<T> {
+    fn call(&self, measurement: T) {
+        // Mirror unbound PrecomputedSum::call: ignore NaN and infinity so a bad
+        // value can't get cached as a source value and poison the next delta.
+        if !measurement.into_float().is_finite() {
+            return;
+        }
+        let source_values = self.source_values.as_deref();
+        let Some(observation) = to_observation(source_values, &self.source, measurement) else {
+            return;
+        };
+        self.tracker.aggregator.update(observation);
+        self.tracker.has_been_updated.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(feature = "experimental_metrics_bound_instruments")]
+impl<T: Number> Drop for BoundPrecomputedSumHandle<T> {
+    fn drop(&mut self) {
+        self.tracker.bound_count.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 /// Summarizes a set of pre-computed sums as their arithmetic sum.
 pub(crate) struct PrecomputedSum<T: Number, S = RandomState> {
-    value_map: ValueMap<Increment<T>, S>,
+    value_map: ValueMap<ObservedSum<T>, S>,
     init_time: AggregateTimeInitiator,
     temporality: Temporality,
     filter: AttributeSetFilter,
     monotonic: bool,
-    reported: Mutex<HashMap<Vec<KeyValue>, T>>,
+    /// Tracked only for delta temporality.
+    source_values: Option<Arc<Mutex<SourceValues<T>>>>,
 }
 
 impl<T: Number, S: AttributeBuildHasher> PrecomputedSum<T, S> {
@@ -38,7 +171,7 @@ impl<T: Number, S: AttributeBuildHasher> PrecomputedSum<T, S> {
             temporality,
             filter,
             monotonic,
-            reported: Mutex::new(Default::default()),
+            source_values: (temporality == Temporality::Delta).then(Default::default),
         }
     }
 
@@ -69,29 +202,23 @@ impl<T: Number, S: AttributeBuildHasher> PrecomputedSum<T, S> {
         s_data.temporality = Temporality::Delta;
         s_data.is_monotonic = self.monotonic;
 
-        let mut reported = match self.reported.lock() {
-            Ok(r) => r,
-            Err(_) => return (0, None),
+        let Some(source_values) = &self.source_values else {
+            return (0, None);
         };
-        let mut new_reported = HashMap::with_capacity(reported.len());
+        let Ok(mut source_values) = source_values.lock() else {
+            return (0, None);
+        };
 
         self.value_map
-            .drain_and_reset(&mut s_data.data_points, |attributes, aggr| {
-                let value = aggr.value.get_value();
-                // Canonicalize before caching in `reported`; otherwise the same
-                // attributes in a different order are cached as a distinct key.
-                let lookup_attributes = sort_and_dedup(&attributes);
-                let delta = value - *reported.get(&lookup_attributes).unwrap_or(&T::default());
-                new_reported.insert(lookup_attributes, value);
+            .drain_and_reset(&mut s_data.data_points, |attributes, observed| {
                 SumDataPoint {
                     attributes,
-                    value: delta,
+                    value: observed.delta(),
                     exemplars: vec![],
                 }
             });
 
-        *reported = new_reported;
-        drop(reported); // drop before values guard is dropped
+        source_values.start_next_collection();
 
         (s_data.data_points.len(), new_agg.map(Into::into))
     }
@@ -131,7 +258,7 @@ impl<T: Number, S: AttributeBuildHasher> PrecomputedSum<T, S> {
         self.value_map
             .drain_and_reset(&mut s_data.data_points, |attributes, aggr| SumDataPoint {
                 attributes,
-                value: aggr.value.get_value(),
+                value: aggr.sum.get_value(),
                 exemplars: vec![],
             });
 
@@ -145,14 +272,18 @@ where
     S: AttributeBuildHasher,
 {
     fn call(&self, measurement: T, attrs: &[KeyValue]) {
-        // Ignore NaN and infinity: a cached NaN in `reported` poisons the delta
+        // Ignore NaN and infinity: a cached NaN source value poisons the delta
         // computed against the *next* valid measurement too
         // (`valid_val - NaN == NaN`), so a single bad value corrupts two cycles.
         if !measurement.into_float().is_finite() {
             return;
         }
+        let source_values = self.source_values.as_deref();
+        let Some(observation) = to_observation(source_values, attrs, measurement) else {
+            return;
+        };
         self.filter.apply(attrs, |filtered| {
-            self.value_map.measure(measurement, filtered);
+            self.value_map.measure(observation, filtered);
         })
     }
 
@@ -163,7 +294,11 @@ where
             bound_attrs = filtered.to_vec();
         });
         match self.value_map.bind(&bound_attrs) {
-            Some(tracker) => Box::new(BoundSumHandle { tracker }),
+            Some(tracker) => Box::new(BoundPrecomputedSumHandle {
+                tracker,
+                source: attrs.to_vec(),
+                source_values: self.source_values.clone(),
+            }),
             None => Box::new(NoopBoundMeasure::new()),
         }
     }
@@ -215,11 +350,10 @@ mod nan_guard_tests {
 
     #[test]
     fn nan_in_delta_temporality_leaves_baseline_cleared() {
-        // Under Delta temporality, dropping a NaN measurement leaves `value_map`
-        // unobserved for that collection cycle. When `drain_and_reset` runs,
-        // `new_reported` does not include the attribute set, which clears the
-        // baseline in `reported`. Consequently, a subsequent valid observation
-        // calculates delta against 0 rather than the previous valid value (100),
+        // Under Delta temporality, dropping a NaN measurement leaves the source
+        // unobserved for that collection cycle, so its value is not carried into
+        // the next one. Consequently, a subsequent valid observation calculates
+        // delta against 0 rather than the previous valid value (100),
         // re-counting the earlier observation.
         //
         // This mirrors the behavior of missing/skipped observations in async instruments

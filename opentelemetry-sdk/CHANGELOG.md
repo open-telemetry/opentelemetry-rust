@@ -6,9 +6,11 @@
   observation when several observations in one collection share an attribute
   set. This happens when a View drops attributes, at the cardinality overflow
   attribute set, and with duplicate instrument registrations. The observations
-  are now summed, as the spec requires for spatial reaggregation. Callbacks now
-  only update the aggregators of the reader that is collecting, so readers no
-  longer receive observations made for each other.
+  are now summed, as the spec requires for spatial reaggregation. With delta
+  temporality, the delta is taken per source before summing, so a source that
+  stops reporting doesn't skew the next delta. Callbacks now only update the
+  aggregators of the reader that is collecting, so readers no longer receive
+  observations made for each other.
   ([#2005](https://github.com/open-telemetry/opentelemetry-rust/issues/2005))
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
