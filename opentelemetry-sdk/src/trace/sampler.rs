@@ -3,12 +3,19 @@ use opentelemetry::{
     Context, KeyValue,
 };
 
+#[cfg(feature = "experimental_trace_consistent_sampling")]
+mod composite;
 #[cfg(feature = "jaeger_remote_sampler")]
 mod jaeger_remote;
-#[cfg(feature = "experimental_trace_probability_sampler")]
+#[cfg(feature = "experimental_trace_consistent_sampling")]
 mod probability;
 
-#[cfg(feature = "experimental_trace_probability_sampler")]
+#[cfg(feature = "experimental_trace_consistent_sampling")]
+pub use composite::{
+    CloneShouldSampleComposable, ComposableSampler, CompositeSampler, Randomness, SamplingIntent,
+    SamplingParameters, ShouldSampleComposable, Threshold, TraceStateProvider,
+};
+#[cfg(feature = "experimental_trace_consistent_sampling")]
 pub use probability::ProbabilitySampler;
 
 /// The result of sampling logic for a given span.
