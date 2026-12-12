@@ -11,12 +11,14 @@
   `ParentThreshold` and `Annotating`; implement `ShouldSampleComposable` to
   write your own. `Threshold`, `Randomness` and `SamplingParameters` expose the
   consistent sampling state to custom samplers.
+  ([#3912](https://github.com/open-telemetry/opentelemetry-rust/pull/3912))
 - **Breaking (experimental):** the `experimental_trace_probability_sampler`
   feature is renamed to `experimental_trace_consistent_sampling`.
   `ProbabilitySampler` is now a `CompositeSampler` over
   `ComposableSampler::probability`, so a dropped span's TraceState no longer
   keeps the parent's `th` value, and `ot` sub-keys are written in `th;rv;...`
   order.
+  ([#3912](https://github.com/open-telemetry/opentelemetry-rust/pull/3912))
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
