@@ -35,7 +35,7 @@ pub enum ComposableSampler {
     /// [`ComposableSampler::probability`].
     Probability(Threshold),
 
-    /// Uses the parent's sampling state when there is a valid parent, and the given root sampler
+    /// Uses the parent's sampling state when there is a valid parent and the given root sampler
     /// otherwise. Usually built with [`ComposableSampler::parent_threshold`].
     ///
     /// For spans with a parent, the intent is:
@@ -57,7 +57,7 @@ impl ComposableSampler {
     /// - Ratios below `2^-56`, including zero, negative numbers and [`f64::NAN`], return
     ///   [`ComposableSampler::AlwaysOff`].
     ///
-    /// The threshold is encoded with 4 significant hexadecimal digits; see
+    /// The threshold is encoded with 4 significant hexadecimal digits, see
     /// [`Threshold::from_probability`]. Use [`ComposableSampler::Probability`] with
     /// [`Threshold::from_probability_with_precision`] for a different precision.
     pub fn probability(ratio: f64) -> Self {
