@@ -19,11 +19,11 @@ use std::sync::Arc;
 ///
 /// For each span, the composite sampler:
 ///
-/// 1. Parses the parent's `ot` TraceState entry, and works out the trace's 56-bit randomness `R`
+/// 1. Parses the parent's `ot` TraceState entry and works out the trace's 56-bit randomness `R`
 ///    (the `rv` value if present, otherwise the least significant 56 bits of the trace ID) and
 ///    the parent's threshold, if it is consistent with the parent's sampled flag.
 /// 2. Asks the delegate for a [`SamplingIntent`].
-/// 3. Drops the span if the intent has no threshold. Otherwise it samples the span when `R` is at
+/// 3. Drops the span if the intent has no threshold. Otherwise, it samples the span when `R` is at
 ///    or above the threshold. If the threshold is not reliable for adjusted-count estimation, a
 ///    fresh random value is used in place of `R`.
 /// 4. Builds the outgoing TraceState from the intent's TraceState provider, then writes the
@@ -96,7 +96,7 @@ impl CompositeSampler {
             base.delete(OTEL_TRACE_STATE_KEY)
         } else {
             // The value only contains validated sub-fields within the length limit, so this
-            // cannot fail; fall back to removing the entry rather than propagating a stale one.
+            // cannot fail, fall back to removing the entry rather than propagating a stale one.
             base.insert(OTEL_TRACE_STATE_KEY, value)
                 .unwrap_or_else(|_| base.delete(OTEL_TRACE_STATE_KEY))
         }
@@ -128,7 +128,7 @@ impl ShouldSample for CompositeSampler {
         links: &[Link],
     ) -> SamplingResult {
         let parent_span = parent_context.map(|cx| cx.span());
-        // Root contexts can carry a TraceState without a valid span context; keep it. A valid
+        // Root contexts can carry a TraceState without a valid span context, keep it. A valid
         // parent from another trace says nothing about this one.
         let span_context = parent_span
             .as_ref()

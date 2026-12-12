@@ -110,7 +110,7 @@ impl<'a> OtelTraceState<'a> {
         }
         for field in rest_fields(self.original.unwrap_or_default()) {
             out.write_str(separator)?;
-            out.write_str(field)?;
+            out.write_str(field.as_ref())?;
             separator = ";";
         }
         Ok(())
@@ -119,27 +119,18 @@ impl<'a> OtelTraceState<'a> {
 
 /// The well-formed sub-keys of `original` other than `th` and `rv`, keeping the first occurrence
 /// of each key.
-fn rest_fields(original: &str) -> impl Iterator<Item = &str> {
-    original
-        .split(';')
-        .enumerate()
-        .filter_map(move |(index, field)| {
-            let key = other_subfield_key(field)?;
-            let duplicate = original
-                .split(';')
-                .take(index)
-                .any(|earlier| other_subfield_key(earlier) == Some(key));
-            (!duplicate).then_some(field)
-        })
-}
-
-/// The key of a well-formed sub-field that is neither `th` nor `rv`.
-fn other_subfield_key(field: &str) -> Option<&str> {
-    if field.starts_with("th:") || field.starts_with("rv:") {
-        None
-    } else {
-        valid_subfield_key(field)
-    }
+fn rest_fields(original: &str) -> impl Iterator<Item = SubField<'_>> {
+    let fields = move || {
+        original
+            .split(';')
+            .filter_map(|field| SubField::try_from(field).ok())
+    };
+    fields().enumerate().filter_map(move |(index, field)| {
+        let duplicate = fields()
+            .take(index)
+            .any(|earlier| earlier.key() == field.key());
+        (!duplicate).then_some(field)
+    })
 }
 
 /// Compares written fragments against an expected string. Writing never fails: a mismatch is
@@ -176,19 +167,56 @@ impl fmt::Write for Matcher<'_> {
     }
 }
 
-/// Returns the key of a well-formed `key:value` OpenTelemetry sub-field.
+/// A well-formed OpenTelemetry sub-field other than `th` and `rv`:
+/// `[a-z][a-z0-9]*:[A-Za-z0-9._-]*`.
 ///
 /// W3C TraceState values permit a wider character set than OpenTelemetry sub-fields allow.
-fn valid_subfield_key(field: &str) -> Option<&str> {
-    let (key, value) = field.split_once(':')?;
-    let key_ok = key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && key
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SubField<'a> {
+    field: &'a str,
+    key_len: usize,
+}
+
+impl<'a> SubField<'a> {
+    /// The sub-field's key, the part before the first `:`.
+    fn key(&self) -> &'a str {
+        &self.field[..self.key_len]
+    }
+}
+
+/// A sub-field that is malformed, or is the reserved `th` or `rv`.
+#[derive(Debug)]
+struct InvalidSubField;
+
+impl<'a> TryFrom<&'a str> for SubField<'a> {
+    type Error = InvalidSubField;
+
+    fn try_from(field: &'a str) -> Result<Self, Self::Error> {
+        let (key, value) = field.split_once(':').ok_or(InvalidSubField)?;
+        let key_ok = key != "th"
+            && key != "rv"
+            && key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        let value_ok = value
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-    let value_ok = value
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    (key_ok && value_ok).then_some(key)
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        if key_ok && value_ok {
+            Ok(SubField {
+                field,
+                key_len: key.len(),
+            })
+        } else {
+            Err(InvalidSubField)
+        }
+    }
+}
+
+impl AsRef<str> for SubField<'_> {
+    fn as_ref(&self) -> &str {
+        self.field
+    }
 }
 
 #[cfg(test)]
@@ -348,5 +376,31 @@ mod tests {
         assert_eq!(ot.randomness(), None);
         assert_eq!(ot.serialize(None), "");
         assert_eq!(ot.serialize(Some(Threshold::ALWAYS_SAMPLE)), "th:0");
+    }
+
+    #[test]
+    fn sub_field_try_from() {
+        for (input, key) in [
+            ("foo:bar", "foo"),
+            ("a1:", "a1"),
+            ("newkey:ABC_-.", "newkey"),
+        ] {
+            let field = SubField::try_from(input).unwrap();
+            assert_eq!(field.key(), key, "{input}");
+            assert_eq!(field.as_ref(), input, "{input}");
+        }
+        for input in [
+            "th:8",
+            "rv:0123456789abcd",
+            "missingcolon",
+            ":v",
+            "Upper:v",
+            "9key:v",
+            "bad_key:v",
+            "foo:bad*val",
+            "foo:a:b",
+        ] {
+            assert!(SubField::try_from(input).is_err(), "{input}");
+        }
     }
 }
