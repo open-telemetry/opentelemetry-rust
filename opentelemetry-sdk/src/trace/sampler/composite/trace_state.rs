@@ -3,6 +3,7 @@
 //! See [TraceState handling](https://opentelemetry.io/docs/specs/otel/trace/tracestate-handling/).
 
 use super::threshold::{Randomness, Threshold};
+use std::fmt;
 
 /// The TraceState key reserved for OpenTelemetry.
 pub(crate) const OTEL_TRACE_STATE_KEY: &str = "ot";
@@ -19,7 +20,7 @@ pub(crate) const MAX_VALUE_LEN: usize = 256;
 ///   sampler decides which threshold, if any, is written back.
 /// - The first `rv` sub-key is the explicit randomness. A malformed first `rv` is discarded along
 ///   with all later duplicates.
-/// - Other sub-keys are kept in order if well formed (`[a-z][a-z0-9]*:[A-Za-z0-9._-]*`); duplicate
+/// - Other sub-keys are kept in order if well formed (`[a-z][a-z0-9]*:[A-Za-z0-9._-]*`), duplicate
 ///   keys keep only the first well-formed occurrence. Empty fields are dropped.
 #[derive(Debug, Default)]
 pub(crate) struct OtelTraceState<'a> {
@@ -33,8 +34,8 @@ pub(crate) struct OtelTraceState<'a> {
 impl<'a> OtelTraceState<'a> {
     /// Parses the value of the `ot` TraceState entry, if any.
     ///
-    /// Only `th` and `rv` are extracted here; the remaining sub-keys are filtered lazily when
-    /// serializing, so parsing never allocates.
+    /// Only `th` and `rv` are extracted here, the remaining sub-keys are filtered lazily when
+    /// serializing.
     pub(crate) fn parse(value: Option<&'a str>) -> Self {
         let Some(original) = value else {
             return Self::default();
@@ -77,7 +78,7 @@ impl<'a> OtelTraceState<'a> {
     pub(crate) fn serialize(&self, threshold: Option<Threshold>) -> String {
         let capacity = self.original.map_or(0, str::len) + threshold.map_or(0, |_| 18);
         let mut out = String::with_capacity(capacity);
-        self.write_to(threshold, &mut out);
+        let _ = self.write_to(threshold, &mut out);
         out
     }
 
@@ -87,32 +88,32 @@ impl<'a> OtelTraceState<'a> {
         let Some(original) = self.original else {
             return threshold.is_none();
         };
-        let mut matcher = Matcher {
-            remaining: original,
-            matches: true,
-        };
-        self.write_to(threshold, &mut matcher);
-        matcher.matches && matcher.remaining.is_empty()
+        let mut matcher = Matcher::new(original);
+        let _ = self.write_to(threshold, &mut matcher);
+        matcher.matched()
     }
 
-    fn write_to(&self, threshold: Option<Threshold>, sink: &mut impl Sink) {
+    /// Writes the serialized value to `out`. Every writer used here is infallible, so callers
+    /// ignore the result.
+    fn write_to(&self, threshold: Option<Threshold>, out: &mut impl fmt::Write) -> fmt::Result {
         let mut separator = "";
         if let Some(th) = threshold {
-            sink.push("th:");
-            sink.push(th.encode(&mut [0; 14]));
+            out.write_str("th:")?;
+            out.write_str(th.encode(&mut [0; 14]))?;
             separator = ";";
         }
         if let Some(rv) = self.rv_value {
-            sink.push(separator);
-            sink.push("rv:");
-            sink.push(rv);
+            out.write_str(separator)?;
+            out.write_str("rv:")?;
+            out.write_str(rv)?;
             separator = ";";
         }
         for field in rest_fields(self.original.unwrap_or_default()) {
-            sink.push(separator);
-            sink.push(field);
+            out.write_str(separator)?;
+            out.write_str(field)?;
             separator = ";";
         }
+        Ok(())
     }
 }
 
@@ -141,29 +142,37 @@ fn other_subfield_key(field: &str) -> Option<&str> {
     }
 }
 
-/// Receives serialized `ot` fragments.
-trait Sink {
-    fn push(&mut self, fragment: &str);
+/// Compares written fragments against an expected string. Writing never fails: a mismatch is
+/// recorded and reported by [`matched`](Matcher::matched).
+struct Matcher<'a> {
+    /// The part of the expected string not yet matched.
+    remaining: &'a str,
+    mismatched: bool,
 }
 
-impl Sink for String {
-    fn push(&mut self, fragment: &str) {
-        self.push_str(fragment);
+impl<'a> Matcher<'a> {
+    fn new(expected: &'a str) -> Self {
+        Matcher {
+            remaining: expected,
+            mismatched: false,
+        }
+    }
+
+    /// Returns `true` if everything written so far equals the whole expected string.
+    fn matched(&self) -> bool {
+        !self.mismatched && self.remaining.is_empty()
     }
 }
 
-/// Compares serialized fragments against an expected string.
-struct Matcher<'a> {
-    remaining: &'a str,
-    matches: bool,
-}
-
-impl Sink for Matcher<'_> {
-    fn push(&mut self, fragment: &str) {
-        match self.remaining.strip_prefix(fragment) {
-            Some(rest) if self.matches => self.remaining = rest,
-            _ => self.matches = false,
+impl fmt::Write for Matcher<'_> {
+    fn write_str(&mut self, fragment: &str) -> fmt::Result {
+        if !self.mismatched {
+            match self.remaining.strip_prefix(fragment) {
+                Some(rest) => self.remaining = rest,
+                None => self.mismatched = true,
+            }
         }
+        Ok(())
     }
 }
 

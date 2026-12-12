@@ -15,7 +15,7 @@ const HEX_DIGITS: u32 = 14;
 /// Number of bits per hexadecimal digit.
 const HEX_BITS: u32 = 4;
 
-/// 2^56: the number of distinct randomness values, and one past the largest threshold.
+/// 2^56: the number of distinct randomness values.
 pub(crate) const MAX_ADJUSTED_COUNT: u64 = 1 << 56;
 
 /// Mask selecting the least significant 56 bits.
@@ -117,7 +117,7 @@ impl Threshold {
 }
 
 impl Threshold {
-    /// Encodes the threshold as a `th` sub-key value into `buf`, without allocating.
+    /// Encodes the threshold as a `th` sub-key value into `buf`.
     pub(crate) fn encode(self, buf: &mut [u8; HEX_DIGITS as usize]) -> &str {
         if self.0 == 0 {
             return "0";
@@ -177,7 +177,7 @@ impl Randomness {
 }
 
 impl Randomness {
-    /// Encodes the randomness as an `rv` sub-key value into `buf`, without allocating.
+    /// Encodes the randomness as an `rv` sub-key value into `buf`.
     fn encode(self, buf: &mut [u8; HEX_DIGITS as usize]) -> &str {
         encode_hex(self.0, buf, HEX_DIGITS as usize)
     }
