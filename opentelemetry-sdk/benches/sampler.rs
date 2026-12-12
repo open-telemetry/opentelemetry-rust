@@ -3,7 +3,9 @@ use opentelemetry::{
     trace::{SpanContext, SpanId, SpanKind, TraceContextExt, TraceFlags, TraceId, TraceState},
     Context,
 };
-use opentelemetry_sdk::trace::{ProbabilitySampler, ShouldSample};
+use opentelemetry_sdk::trace::{
+    ComposableSampler, CompositeSampler, ProbabilitySampler, ShouldSample,
+};
 
 fn criterion_benchmark(c: &mut Criterion) {
     let mut group = c.benchmark_group("probability-sampler");
@@ -143,6 +145,46 @@ fn criterion_benchmark(c: &mut Criterion) {
         b.iter(|| {
             sampler_one.should_sample(
                 None,
+                trace_id_sample,
+                "bench",
+                &SpanKind::Internal,
+                &[],
+                &[],
+            )
+        });
+    });
+
+    group.finish();
+
+    let mut group = c.benchmark_group("composite-sampler");
+    let parent_threshold = CompositeSampler::new(ComposableSampler::parent_threshold(
+        ComposableSampler::probability(0.5),
+    ));
+    let sampled_parent_with_th = Context::new().with_remote_span_context(SpanContext::new(
+        trace_id_sample,
+        span_id,
+        TraceFlags::SAMPLED | TraceFlags::RANDOM,
+        true,
+        TraceState::from_key_value([("ot", "th:8"), ("vendor", "value")]).unwrap(),
+    ));
+
+    group.bench_function("parent-threshold-root", |b| {
+        b.iter(|| {
+            parent_threshold.should_sample(
+                None,
+                trace_id_sample,
+                "bench",
+                &SpanKind::Internal,
+                &[],
+                &[],
+            )
+        });
+    });
+
+    group.bench_function("parent-threshold-sampled-parent", |b| {
+        b.iter(|| {
+            parent_threshold.should_sample(
+                Some(&sampled_parent_with_th),
                 trace_id_sample,
                 "bench",
                 &SpanKind::Internal,
