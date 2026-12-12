@@ -177,7 +177,18 @@ impl Context {
     /// Note: This function will panic if you attempt to attach another context
     /// while the current one is still borrowed.
     pub fn map_current<T>(f: impl FnOnce(&Context) -> T) -> T {
-        CURRENT_CONTEXT.with(|cx| cx.borrow().map_current_cx(f))
+        let mut f = Some(f);
+        CURRENT_CONTEXT
+            .try_with(|cx| {
+                let f = f
+                    .take()
+                    .expect("try_with only invokes closure when TLS is accessible");
+                cx.borrow().map_current_cx(f)
+            })
+            .unwrap_or_else(|_| {
+                let f = f.expect("try_with only returns Err when closure was not invoked");
+                f(&Context::new())
+            })
     }
 
     /// Returns a clone of the current thread's context with the given value.
@@ -362,7 +373,7 @@ impl Context {
     /// assert_eq!(Context::current().get::<ValueA>(), None);
     /// ```
     pub fn attach(self) -> ContextGuard {
-        let cx_id = CURRENT_CONTEXT.with(|cx| {
+        let cx_id = CURRENT_CONTEXT.try_with(|cx| {
             let mut stack = cx.borrow_mut();
 
             match stack.push(self) {
@@ -388,7 +399,7 @@ impl Context {
         });
 
         ContextGuard {
-            cx_pos: cx_id,
+            cx_pos: cx_id.unwrap_or(ContextStack::MAX_POS),
             _marker: PhantomData,
         }
     }
@@ -562,8 +573,9 @@ impl Drop for ContextGuard {
         if id > ContextStack::BASE_POS && id < ContextStack::MAX_POS {
             // Defer destructors that may call back into Context until after
             // the mutable borrow of CURRENT_CONTEXT has been released.
-            let _to_drop =
-                CURRENT_CONTEXT.with(|context_stack| context_stack.borrow_mut().pop_id(id));
+            let _to_drop = CURRENT_CONTEXT
+                .try_with(|context_stack| context_stack.borrow_mut().pop_id(id))
+                .ok();
         }
     }
 }
@@ -895,6 +907,53 @@ mod tests {
     struct ValueA(u64);
     #[derive(Debug, PartialEq)]
     struct ValueB(u64);
+
+    #[test]
+    fn context_access_during_tls_teardown_does_not_panic() {
+        use std::cell::Cell;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Probe {
+            guard: Option<ContextGuard>,
+            completed: Arc<AtomicUsize>,
+        }
+
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                drop(self.guard.take());
+                assert!(Context::current().get::<ValueB>().is_none());
+                assert!(!Context::is_current_telemetry_suppressed());
+                drop(Context::new().with_value(ValueA(99)).attach());
+                self.completed.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        thread_local! {
+            static BEFORE: Cell<Option<Probe>> = const { Cell::new(None) };
+            static AFTER: Cell<Option<Probe>> = const { Cell::new(None) };
+        }
+
+        let completed = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&completed);
+        std::thread::spawn(move || {
+            // Initialize slots on either side of CURRENT_CONTEXT for both FIFO and LIFO teardown.
+            BEFORE.with(|slot| {
+                slot.set(Some(Probe {
+                    guard: Some(Context::new().attach()),
+                    completed: Arc::clone(&counter),
+                }));
+            });
+            AFTER.with(|slot| {
+                slot.set(Some(Probe {
+                    guard: Some(Context::new().attach()),
+                    completed: counter,
+                }));
+            });
+        })
+        .join()
+        .unwrap();
+        assert_eq!(completed.load(Ordering::Relaxed), 2);
+    }
 
     struct ReadCurrentContextOnDrop;
 
