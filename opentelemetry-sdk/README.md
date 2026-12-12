@@ -68,7 +68,7 @@ crates, such as
 
 ### Sampling
 
-A standalone `ProbabilitySampler` (behind `experimental_trace_probability_sampler`)
+A standalone `ProbabilitySampler` (behind `experimental_trace_consistent_sampling`)
 does not respect parent sampling decisions. To preserve upstream sampling decisions
 while using probability sampling for root spans, wrap it in `ParentBasedSampler`:
 
@@ -82,6 +82,21 @@ let provider = SdkTracerProvider::builder()
 
 > **Note**: Use `ParentBasedSampler` instead of the legacy `Sampler::ParentBased`
 > variant, which forwards only sampling decisions and drops modified `TraceState`.
+
+The same feature enables the composable samplers from the specification. A
+`CompositeSampler` wraps a tree of `ComposableSampler`s (or your own
+`ShouldSampleComposable` implementations) and owns the consistent-probability
+`TraceState` bookkeeping:
+
+```rust
+use opentelemetry_sdk::trace::{ComposableSampler, CompositeSampler, SdkTracerProvider};
+
+let provider = SdkTracerProvider::builder()
+    .with_sampler(CompositeSampler::new(ComposableSampler::parent_threshold(
+        ComposableSampler::probability(0.05),
+    )))
+    .build();
+```
 
 ### Related crates
 

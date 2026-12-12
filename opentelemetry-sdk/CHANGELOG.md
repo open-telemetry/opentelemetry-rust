@@ -2,6 +2,30 @@
 
 ## vNext
 
+- Added composable samplers from the specification's
+  [CompositeSampler](https://github.com/open-telemetry/opentelemetry-specification/blob/main/specification/trace/sdk.md#compositesampler)
+  behind the `experimental_trace_consistent_sampling` feature. A
+  `CompositeSampler` turns the `SamplingIntent` of a `ShouldSampleComposable`
+  into a sampling decision and maintains the `ot` `th` TraceState value. The
+  built-in `ComposableSampler` provides `AlwaysOn`, `AlwaysOff`, `Probability`,
+  `ParentThreshold` and `Annotating`; implement `ShouldSampleComposable` to
+  write your own. `Threshold`, `Randomness` and `SamplingParameters` expose the
+  consistent sampling state to custom samplers.
+- Added `ComposableSampler::RuleBased` (built with
+  `ComposableSampler::rule_based`), which delegates to the first
+  `SamplingRule` whose `SamplingPredicate` matches. Built-in predicates match
+  span names (`SpanNamePredicate`), span kinds (`SpanKindPredicate`), parent
+  kinds (`ParentPredicate`), attribute values (`AttributeEqualsPredicate`,
+  `AttributeValuesPredicate`) and combinations (`AlwaysMatchPredicate`,
+  `NotPredicate`, `AllPredicate`, `AnyPredicate`); `predicate_fn` wraps a
+  closure.
+  ([#3913](https://github.com/open-telemetry/opentelemetry-rust/pull/3913))
+- **Breaking (experimental):** the `experimental_trace_probability_sampler`
+  feature is renamed to `experimental_trace_consistent_sampling`.
+  `ProbabilitySampler` is now a `CompositeSampler` over
+  `ComposableSampler::probability`, so a dropped span's TraceState no longer
+  keeps the parent's `th` value, and `ot` sub-keys are written in `th;rv;...`
+  order.
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
