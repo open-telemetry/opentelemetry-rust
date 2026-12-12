@@ -19,6 +19,7 @@
   `AttributeValuesPredicate`) and combinations (`AlwaysMatchPredicate`,
   `NotPredicate`, `AllPredicate`, `AnyPredicate`); `predicate_fn` wraps a
   closure.
+  ([#3913](https://github.com/open-telemetry/opentelemetry-rust/pull/3913))
 - **Breaking (experimental):** the `experimental_trace_probability_sampler`
   feature is renamed to `experimental_trace_consistent_sampling`.
   `ProbabilitySampler` is now a `CompositeSampler` over
