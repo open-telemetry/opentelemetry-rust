@@ -11,6 +11,14 @@
   `ParentThreshold` and `Annotating`; implement `ShouldSampleComposable` to
   write your own. `Threshold`, `Randomness` and `SamplingParameters` expose the
   consistent sampling state to custom samplers.
+- Added `ComposableSampler::RuleBased` (built with
+  `ComposableSampler::rule_based`), which delegates to the first
+  `SamplingRule` whose `SamplingPredicate` matches. Built-in predicates match
+  span names (`SpanNamePredicate`), span kinds (`SpanKindPredicate`), parent
+  kinds (`ParentPredicate`), attribute values (`AttributeEqualsPredicate`,
+  `AttributeValuesPredicate`) and combinations (`AlwaysMatchPredicate`,
+  `NotPredicate`, `AllPredicate`, `AnyPredicate`); `predicate_fn` wraps a
+  closure.
 - **Breaking (experimental):** the `experimental_trace_probability_sampler`
   feature is renamed to `experimental_trace_consistent_sampling`.
   `ProbabilitySampler` is now a `CompositeSampler` over

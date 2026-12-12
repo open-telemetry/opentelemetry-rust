@@ -12,8 +12,11 @@ mod probability;
 
 #[cfg(feature = "experimental_trace_consistent_sampling")]
 pub use composite::{
-    CloneShouldSampleComposable, ComposableSampler, CompositeSampler, Randomness, SamplingIntent,
-    SamplingParameters, ShouldSampleComposable, Threshold, TraceStateProvider,
+    predicate_fn, AllPredicate, AlwaysMatchPredicate, AnyPredicate, AttributeEqualsPredicate,
+    AttributeValuesPredicate, CloneSamplingPredicate, CloneShouldSampleComposable,
+    ComposableSampler, CompositeSampler, FnPredicate, NotPredicate, ParentKind, ParentPredicate,
+    Randomness, SamplingIntent, SamplingParameters, SamplingPredicate, SamplingRule,
+    ShouldSampleComposable, SpanKindPredicate, SpanNamePredicate, Threshold, TraceStateProvider,
 };
 #[cfg(feature = "experimental_trace_consistent_sampling")]
 pub use probability::ProbabilitySampler;

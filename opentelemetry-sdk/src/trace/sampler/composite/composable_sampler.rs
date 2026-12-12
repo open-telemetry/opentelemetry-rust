@@ -1,4 +1,4 @@
-use super::{SamplingIntent, SamplingParameters, ShouldSampleComposable, Threshold};
+use super::{SamplingIntent, SamplingParameters, SamplingRule, ShouldSampleComposable, Threshold};
 use opentelemetry::KeyValue;
 
 /// The built-in composable samplers defined by the specification.
@@ -48,6 +48,10 @@ pub enum ComposableSampler {
     /// these attributes win over the delegate's. Usually built with
     /// [`ComposableSampler::annotating`].
     Annotating(Vec<KeyValue>, Box<dyn ShouldSampleComposable>),
+
+    /// Delegates to the sampler of the first rule whose predicate matches, and drops the span
+    /// if no rule matches. Usually built with [`ComposableSampler::rule_based`].
+    RuleBased(Vec<SamplingRule>),
 }
 
 impl ComposableSampler {
@@ -77,6 +81,36 @@ impl ComposableSampler {
         delegate: impl Into<Box<dyn ShouldSampleComposable>>,
     ) -> Self {
         Self::Annotating(attributes.into_iter().collect(), delegate.into())
+    }
+
+    /// A sampler that delegates to the first of `rules` whose predicate matches, dropping spans
+    /// no rule matches. End with an [`AlwaysMatchPredicate`](crate::trace::AlwaysMatchPredicate)
+    /// rule to provide a default.
+    ///
+    /// ```
+    /// use opentelemetry::trace::SpanKind;
+    /// use opentelemetry_sdk::trace::{
+    ///     AlwaysMatchPredicate, ComposableSampler, CompositeSampler, ParentKind, ParentPredicate,
+    ///     SamplingRule, SpanKindPredicate, SpanNamePredicate,
+    /// };
+    ///
+    /// let sampler = CompositeSampler::new(ComposableSampler::rule_based([
+    ///     // Never sample health checks.
+    ///     SamplingRule::new(SpanNamePredicate::new("GET /health"), ComposableSampler::AlwaysOff),
+    ///     // Sample 10% of server requests that start a trace here.
+    ///     SamplingRule::new(
+    ///         ParentPredicate::new([ParentKind::Root]),
+    ///         ComposableSampler::probability(0.1),
+    ///     ),
+    ///     // Otherwise, follow the parent.
+    ///     SamplingRule::new(
+    ///         AlwaysMatchPredicate,
+    ///         ComposableSampler::parent_threshold(ComposableSampler::AlwaysOff),
+    ///     ),
+    /// ]));
+    /// ```
+    pub fn rule_based(rules: impl IntoIterator<Item = SamplingRule>) -> Self {
+        Self::RuleBased(rules.into_iter().collect())
     }
 }
 
@@ -116,6 +150,12 @@ impl ShouldSampleComposable for ComposableSampler {
                 }
                 intent
             }
+            ComposableSampler::RuleBased(rules) => rules
+                .iter()
+                .find(|rule| rule.predicate().matches(params))
+                .map_or_else(SamplingIntent::non_sampling, |rule| {
+                    rule.sampler().sampling_intent(params)
+                }),
         }
     }
 }
@@ -286,6 +326,65 @@ mod tests {
         );
         assert_eq!(result.decision, SamplingDecision::RecordAndSample);
         assert_eq!(ot(&result), Some("th:0"));
+    }
+
+    #[test]
+    fn rule_based_uses_first_matching_rule_and_drops_otherwise() {
+        use crate::trace::{
+            AlwaysMatchPredicate, ParentKind, ParentPredicate, SamplingRule, SpanNamePredicate,
+        };
+        let rule = |name: &'static str, value: &'static str| {
+            SamplingRule::new(
+                SpanNamePredicate::new(name),
+                ComposableSampler::annotating(
+                    [KeyValue::new("rule", value)],
+                    ComposableSampler::AlwaysOn,
+                ),
+            )
+        };
+        let sampler = ComposableSampler::rule_based([
+            rule("span", "first"),
+            rule("span", "second"),
+            SamplingRule::new(
+                ParentPredicate::new([ParentKind::Remote]),
+                ComposableSampler::AlwaysOn,
+            ),
+        ]);
+
+        let result = sample(sampler.clone(), None, R_HALF);
+        assert_eq!(result.decision, SamplingDecision::RecordAndSample);
+        assert_eq!(result.attributes, vec![KeyValue::new("rule", "first")]);
+        assert_eq!(ot(&result), Some("th:0"));
+
+        let unmatched = CompositeSampler::new(sampler.clone()).should_sample(
+            None,
+            TraceId::from(R_HALF),
+            "other",
+            &SpanKind::Internal,
+            &[],
+            &[],
+        );
+        assert_eq!(unmatched.decision, SamplingDecision::Drop);
+
+        let cx = parent(R_HALF, TraceFlags::default(), None);
+        let remote = CompositeSampler::new(sampler).should_sample(
+            Some(&cx),
+            TraceId::from(R_HALF),
+            "other",
+            &SpanKind::Internal,
+            &[],
+            &[],
+        );
+        assert_eq!(remote.decision, SamplingDecision::RecordAndSample);
+
+        let empty = sample(ComposableSampler::rule_based([]), None, R_HALF);
+        assert_eq!(empty.decision, SamplingDecision::Drop);
+
+        let fallback = ComposableSampler::rule_based([
+            rule("never", "x"),
+            SamplingRule::new(AlwaysMatchPredicate, ComposableSampler::probability(0.5)),
+        ]);
+        assert_eq!(ot(&sample(fallback, None, R_HALF)), Some("th:8"));
     }
 
     #[test]

@@ -9,11 +9,17 @@
 
 mod composable_sampler;
 mod composite_sampler;
+mod predicate;
 mod threshold;
 mod trace_state;
 
 pub use composable_sampler::ComposableSampler;
 pub use composite_sampler::CompositeSampler;
+pub use predicate::{
+    predicate_fn, AllPredicate, AlwaysMatchPredicate, AnyPredicate, AttributeEqualsPredicate,
+    AttributeValuesPredicate, CloneSamplingPredicate, FnPredicate, NotPredicate, ParentKind,
+    ParentPredicate, SamplingPredicate, SamplingRule, SpanKindPredicate, SpanNamePredicate,
+};
 pub use threshold::{Randomness, Threshold};
 
 use crate::trace::SamplingDecision;
