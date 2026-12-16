@@ -112,6 +112,7 @@ mod json_serde {
                                 dropped_events_count: 0,
                                 links: vec![],
                                 dropped_links_count: 0,
+                                r#type: String::new(),
                                 status: None,
                             }],
                             schema_url: String::new(),
@@ -176,7 +177,8 @@ mod json_serde {
               "droppedEventsCount": 0,
               "links": [],
               "droppedLinksCount": 0,
-              "status": null
+              "status": null,
+              "type": ""
             }
           ],
           "schemaUrl": ""
@@ -361,6 +363,7 @@ mod json_serde {
                                     flags: 0x0200,
                                 }],
                                 dropped_links_count: 1,
+                                r#type: String::new(),
                                 status: Some(Status {
                                     message: String::from("service temporarily unavailable"),
                                     code: 2,
@@ -467,7 +470,8 @@ mod json_serde {
               "status": {
                 "message": "service temporarily unavailable",
                 "code": 2
-              }
+              },
+              "type": ""
             }
           ],
           "schemaUrl": "https://opentelemetry.io/schemas/1.24.0"

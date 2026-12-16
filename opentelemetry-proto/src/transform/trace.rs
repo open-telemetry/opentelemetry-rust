@@ -98,6 +98,7 @@ pub mod tonic {
                     })
                     .collect(),
                 dropped_links_count: source_span.links.dropped_count,
+                r#type: String::new(),
                 links: source_span.links.into_iter().map(Into::into).collect(),
                 status: Some(Status {
                     code: status::StatusCode::from(&source_span.status).into(),
@@ -160,6 +161,7 @@ pub mod tonic {
                             })
                             .collect(),
                         dropped_links_count: source_span.links.dropped_count,
+                        r#type: String::new(),
                         links: source_span.links.into_iter().map(Into::into).collect(),
                         status: Some(Status {
                             code: status::StatusCode::from(&source_span.status).into(),
@@ -511,6 +513,7 @@ mod tests {
                         flags: 0x301, // Verifies the sampled flag and remote-parent bits.
                     }],
                     dropped_links_count: 6,
+                    r#type: String::new(),
                     status: Some(ProtoStatus {
                         code: status::StatusCode::Error as i32,
                         message: "failed".to_owned(),
@@ -624,6 +627,7 @@ mod tests {
             dropped_events_count: 0,
             links: vec![],
             dropped_links_count: 0,
+            r#type: String::new(),
             status: Some(ProtoStatus {
                 code: status::StatusCode::Unset as i32,
                 message: String::new(),

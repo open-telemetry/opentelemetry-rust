@@ -188,7 +188,7 @@ pub struct Metric {
     #[prost(string, tag = "2")]
     pub description: ::prost::alloc::string::String,
     /// The unit in which the metric value is reported. Follows the format
-    /// described by <https://unitsofmeasure.org/ucum.html.>
+    /// described by <https://ucum.org/ucum> and <https://units-of-measurement.org/>
     #[prost(string, tag = "3")]
     pub unit: ::prost::alloc::string::String,
     /// Additional metadata attributes that describe the metric. \[Optional\].
@@ -199,10 +199,12 @@ pub struct Metric {
     /// Attribute keys MUST be unique (it is not allowed to have more than one
     /// attribute with the same key).
     /// The behavior of software that receives duplicated keys can be unpredictable.
+    ///
+    /// \[Since v1.2.0\]
     #[prost(message, repeated, tag = "12")]
     pub metadata: ::prost::alloc::vec::Vec<super::super::common::v1::KeyValue>,
     /// Data determines the aggregation type (if any) of the metric, what is the
-    /// reported value type for the data points, as well as the relatationship to
+    /// reported value type for the data points, as well as the relationship to
     /// the time interval over which they are reported.
     #[prost(oneof = "metric::Data", tags = "5, 7, 9, 10, 11")]
     #[cfg_attr(feature = "with-serde", serde(flatten))]
@@ -211,7 +213,7 @@ pub struct Metric {
 /// Nested message and enum types in `Metric`.
 pub mod metric {
     /// Data determines the aggregation type (if any) of the metric, what is the
-    /// reported value type for the data points, as well as the relatationship to
+    /// reported value type for the data points, as well as the relationship to
     /// the time interval over which they are reported.
     #[cfg_attr(feature = "with-schemars", derive(schemars::JsonSchema))]
     #[cfg_attr(feature = "with-serde", derive(serde::Serialize, serde::Deserialize))]
