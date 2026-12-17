@@ -1,33 +1,27 @@
 //! Exemplar sampling for the metrics pipeline.
 //!
-//! Two shapes of every type here are compiled: a working one behind
-//! `spec_unstable_metrics_exemplars`, and a zero-sized stand-in without it.
-//! Both expose the same API, so the aggregators can hold a reservoir and offer
-//! measurements to it unconditionally — with the feature off every call is a
-//! no-op on a ZST and the optimizer removes it, keeping the measurement path
-//! byte-identical to a build that never knew about exemplars.
+//! Without `metrics_exemplars`, the sampler and reservoir are zero-sized.
 
-#[cfg(feature = "spec_unstable_metrics_exemplars")]
+#[cfg(feature = "metrics_exemplars")]
 mod enabled;
-#[cfg(feature = "spec_unstable_metrics_exemplars")]
+#[cfg(feature = "metrics_exemplars")]
 pub(crate) use enabled::*;
 
-#[cfg(not(feature = "spec_unstable_metrics_exemplars"))]
+#[cfg(not(feature = "metrics_exemplars"))]
 mod disabled;
-#[cfg(not(feature = "spec_unstable_metrics_exemplars"))]
+#[cfg(not(feature = "metrics_exemplars"))]
 pub(crate) use disabled::*;
 
 use opentelemetry::KeyValue;
 
 use super::aggregate::AttributeSetFilter;
 
-/// The attributes a view's attribute filter removes from a measurement, which
-/// the spec requires an exemplar to retain.
+/// Measurement attributes missing from the point after filtering or overflow.
 ///
 /// Borrowed and lazy: nothing is resolved or cloned unless a reservoir decides
 /// to keep the measurement.
 #[derive(Clone, Copy)]
-#[cfg_attr(not(feature = "spec_unstable_metrics_exemplars"), allow(dead_code))]
+#[cfg_attr(not(feature = "metrics_exemplars"), allow(dead_code))]
 pub(crate) enum DroppedAttributes<'a> {
     /// The measurement's full attribute set and the filter about to be applied
     /// to it. Used by unbound recordings, which see the attributes per call.
@@ -35,17 +29,11 @@ pub(crate) enum DroppedAttributes<'a> {
         attrs: &'a [KeyValue],
         filter: &'a AttributeSetFilter,
     },
-    /// Attributes already known to be dropped. Used by bound instruments, which
-    /// resolve them once at bind time because no attributes are passed when
-    /// recording.
-    #[cfg_attr(
-        not(feature = "experimental_metrics_bound_instruments"),
-        allow(dead_code)
-    )]
+    /// All original attributes on overflow, or those resolved at bind time.
     Resolved(&'a [KeyValue]),
 }
 
-#[cfg(feature = "spec_unstable_metrics_exemplars")]
+#[cfg(feature = "metrics_exemplars")]
 impl DroppedAttributes<'_> {
     fn to_vec(self) -> Vec<KeyValue> {
         match self {

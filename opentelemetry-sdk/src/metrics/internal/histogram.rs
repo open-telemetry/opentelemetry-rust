@@ -54,6 +54,12 @@ where
         }
     }
 
+    #[cfg(feature = "metrics_exemplars")]
+    fn update_overflow(&self, (value, index, offer): Self::PreComputedValue<'_>) {
+        let overflow = offer.map(ExemplarOffer::for_overflow);
+        self.update((value, index, overflow.as_ref()));
+    }
+
     fn create(count: &usize) -> Self {
         Mutex::new(Buckets::<T>::new(*count))
     }
@@ -98,10 +104,11 @@ impl<T: Number> Buckets<T> {
 struct BoundHistogramHandle<T: Number> {
     tracker: Arc<TrackerEntry<Mutex<Buckets<T>>>>,
     bounds: Vec<f64>,
+    #[cfg(feature = "metrics_exemplars")]
     exemplars: ExemplarSampler,
-    /// Attributes the view's filter removed at bind time. Recording through a
-    /// bound handle passes no attributes, so they are resolved once here for
-    /// exemplars to retain.
+    /// Binding resolves what the point discards, including all attributes
+    /// when bound to overflow. Subsequent recordings have no attribute slice.
+    #[cfg(feature = "metrics_exemplars")]
     dropped_attrs: Vec<KeyValue>,
 }
 
@@ -115,6 +122,9 @@ impl<T: Number> BoundMeasure<T> for BoundHistogramHandle<T> {
             return;
         }
         let index = self.bounds.partition_point(|&x| x < f);
+        #[cfg(not(feature = "metrics_exemplars"))]
+        let offer = None;
+        #[cfg(feature = "metrics_exemplars")]
         let offer = self
             .exemplars
             .offer(DroppedAttributes::Resolved(&self.dropped_attrs));
@@ -334,15 +344,19 @@ where
         self.filter.apply(attrs, |filtered| {
             bound_attrs = filtered.to_vec();
         });
-        match self.value_map.bind(&bound_attrs) {
-            Some(tracker) => Box::new(BoundHistogramHandle {
+        match self.value_map.bind_with_overflow(&bound_attrs) {
+            Some((tracker, _overflow)) => Box::new(BoundHistogramHandle {
                 tracker,
                 bounds: self.bounds.clone(),
+                #[cfg(feature = "metrics_exemplars")]
                 exemplars: self.exemplars,
-                dropped_attrs: if self.exemplars.is_enabled() {
-                    self.filter.dropped(attrs)
-                } else {
+                #[cfg(feature = "metrics_exemplars")]
+                dropped_attrs: if !self.exemplars.is_enabled() {
                     Vec::new()
+                } else if _overflow {
+                    attrs.to_vec()
+                } else {
+                    self.filter.dropped(attrs)
                 },
             }),
             // Trackers RwLock is poisoned — return a noop handle so writes
@@ -469,7 +483,7 @@ mod bound_tests {
     }
 }
 
-#[cfg(all(test, feature = "spec_unstable_metrics_exemplars"))]
+#[cfg(all(test, feature = "metrics_exemplars"))]
 mod exemplar_tests {
     use std::sync::Arc;
 
@@ -478,6 +492,7 @@ mod exemplar_tests {
 
     use super::*;
     use crate::metrics::data::Exemplar;
+    use crate::metrics::internal::{stream_overflow_attributes, Filter};
     use crate::metrics::ExemplarFilter;
 
     const TRACE_ID: u128 = 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10;
@@ -550,6 +565,50 @@ mod exemplar_tests {
         // measurement being dropped.
         assert_eq!(exemplars[0].trace_id, [0; 16]);
         assert_eq!(exemplars[0].span_id, [0; 8]);
+    }
+
+    fn check_overflow(record: impl Fn(&Histogram<i64>, i64, &[KeyValue])) {
+        for filter in [
+            None,
+            Some(Arc::new(|kv: &KeyValue| kv.key.as_str() == "route") as Filter),
+        ] {
+            let hist = Histogram::new(
+                Temporality::Delta,
+                AttributeSetFilter::new(filter),
+                vec![3.0],
+                false,
+                false,
+                1,
+                ExemplarSampler::new(ExemplarFilter::AlwaysOn),
+                Arc::new(RandomState::new),
+            );
+            Measure::call(&hist, 1, &[KeyValue::new("route", "first")]);
+            // Exercise both creation and reuse of the overflow tracker.
+            let attrs = |v| [KeyValue::new("route", v), KeyValue::new("detail", "extra")];
+            for v in [2, 4] {
+                record(&hist, v, &attrs(v));
+            }
+            let overflow = collect_data_points(&hist)
+                .into_iter()
+                .find(|dp| dp.attributes().eq(stream_overflow_attributes()))
+                .unwrap();
+            assert_eq!(overflow.count, 2);
+            assert_eq!(overflow.exemplars.len(), 2);
+            for exemplar in overflow.exemplars {
+                assert_eq!(exemplar.filtered_attributes, attrs(exemplar.value));
+            }
+        }
+    }
+
+    #[test]
+    fn overflow_exemplars_retain_all_measurement_attributes() {
+        check_overflow(Measure::call);
+    }
+
+    #[cfg(feature = "experimental_metrics_bound_instruments")]
+    #[test]
+    fn bound_overflow_exemplars_retain_all_measurement_attributes() {
+        check_overflow(|hist, value, attrs| Measure::bind(hist, attrs).call(value));
     }
 
     #[test]
@@ -649,9 +708,12 @@ mod exemplar_tests {
         let hist = hist(ExemplarFilter::AlwaysOn);
         Measure::call(&hist, 2, &[]);
 
-        let data_points = collect_data_points(&hist);
-        let exemplar = &data_points[0].exemplars[0];
-        assert!(exemplar.time <= opentelemetry::time::now());
+        let (_, data) = ComputeAggregation::call(&hist, None);
+        let Some(AggregatedMetrics::I64(MetricData::Histogram(h))) = data else {
+            unreachable!()
+        };
+        let exemplar = &h.data_points[0].exemplars[0];
+        assert!((h.start_time..=h.time).contains(&exemplar.time));
     }
 
     #[test]

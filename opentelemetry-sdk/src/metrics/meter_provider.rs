@@ -239,7 +239,7 @@ pub struct MeterProviderBuilder {
     resource: Option<Resource>,
     readers: Vec<Box<dyn MetricReader>>,
     views: Vec<Arc<dyn View>>,
-    #[cfg(feature = "spec_unstable_metrics_exemplars")]
+    #[cfg(feature = "metrics_exemplars")]
     exemplar_filter: crate::metrics::ExemplarFilter,
     aggregate_factory: Option<Arc<dyn AggregateFactory>>,
 }
@@ -418,8 +418,8 @@ impl MeterProviderBuilder {
     /// [`ExemplarFilter`]: crate::metrics::ExemplarFilter
     /// [`ExemplarFilter::TraceBased`]: crate::metrics::ExemplarFilter::TraceBased
     /// [`ExemplarFilter::AlwaysOff`]: crate::metrics::ExemplarFilter::AlwaysOff
-    #[cfg(feature = "spec_unstable_metrics_exemplars")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "spec_unstable_metrics_exemplars")))]
+    #[cfg(feature = "metrics_exemplars")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "metrics_exemplars")))]
     pub fn with_exemplar_filter(mut self, filter: crate::metrics::ExemplarFilter) -> Self {
         self.exemplar_filter = filter;
         self
@@ -477,7 +477,7 @@ impl MeterProviderBuilder {
                     self.resource.unwrap_or(Resource::builder().build()),
                     self.readers,
                     self.views,
-                    #[cfg(feature = "spec_unstable_metrics_exemplars")]
+                    #[cfg(feature = "metrics_exemplars")]
                     self.exemplar_filter,
                     self.aggregate_factory.unwrap_or_else(|| {
                         Arc::new(BuildHasherFactory(Arc::new(RandomState::new)))
@@ -510,7 +510,7 @@ impl fmt::Debug for MeterProviderBuilder {
                     "default"
                 },
             );
-        #[cfg(feature = "spec_unstable_metrics_exemplars")]
+        #[cfg(feature = "metrics_exemplars")]
         let debug = debug.field("exemplar_filter", &self.exemplar_filter);
         debug.finish()
     }

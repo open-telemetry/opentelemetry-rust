@@ -53,7 +53,7 @@
   `RandomState`).
   ([#3788](https://github.com/open-telemetry/opentelemetry-rust/pull/3788))
 - Added exemplar collection for explicit-bucket histograms, behind the new
-  `spec_unstable_metrics_exemplars` feature. A measurement recorded inside a
+  `metrics_exemplars` feature. A measurement recorded inside a
   sampled span is retained alongside the histogram data point together with its
   trace id and span id, letting a backend link from a bucket to a representative
   trace. Which measurements are eligible is controlled by the new

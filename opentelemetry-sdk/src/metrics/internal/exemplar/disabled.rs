@@ -1,4 +1,4 @@
-//! Zero-sized stand-ins used when `spec_unstable_metrics_exemplars` is off.
+//! Zero-sized stand-ins used when `metrics_exemplars` is off.
 //!
 //! Every type here is a ZST and every method is an empty inlined body, so the
 //! aggregators can carry a reservoir and offer to it unconditionally without
@@ -30,12 +30,6 @@ impl ExemplarSampler {
     #[inline]
     pub(crate) fn new() -> Self {
         Self
-    }
-
-    #[cfg(feature = "experimental_metrics_bound_instruments")]
-    #[inline]
-    pub(crate) fn is_enabled(&self) -> bool {
-        false
     }
 
     #[inline]

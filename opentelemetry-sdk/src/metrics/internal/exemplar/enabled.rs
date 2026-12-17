@@ -44,12 +44,25 @@ impl<'a> ExemplarOffer<'a> {
         offer.as_ref()
     }
 
+    /// Overflow points carry only the overflow marker, so the reservoir
+    /// should retain the original measurement attributes if it selects us.
+    pub(crate) fn for_overflow(&self) -> Self {
+        let attrs = match self.dropped {
+            DroppedAttributes::Unresolved { attrs, .. } | DroppedAttributes::Resolved(attrs) => {
+                attrs
+            }
+        };
+        Self {
+            dropped: DroppedAttributes::Resolved(attrs),
+            ..*self
+        }
+    }
+
     fn to_exemplar<T>(&self, value: T) -> Exemplar<T> {
         Exemplar {
             filtered_attributes: self.dropped.to_vec(),
-            // Read while the aggregator lock is held, so the timestamp always
-            // falls inside the collection interval the exemplar is exported
-            // with, even when a collection races this measurement.
+            // Stamp only selected measurements. A concurrent collection
+            // may already have read its end time before locking this bucket.
             time: now(),
             value,
             span_id: self.span_id,

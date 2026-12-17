@@ -41,7 +41,7 @@ pub struct Pipeline {
     pub(crate) resource: Resource,
     reader: Box<dyn MetricReader>,
     views: Vec<Arc<dyn View>>,
-    #[cfg(feature = "spec_unstable_metrics_exemplars")]
+    #[cfg(feature = "metrics_exemplars")]
     exemplar_filter: crate::metrics::ExemplarFilter,
     aggregate_factory: Arc<dyn AggregateFactory>,
     inner: Mutex<PipelineInner>,
@@ -422,7 +422,7 @@ where
             let cardinality_limit = stream
                 .cardinality_limit
                 .unwrap_or(DEFAULT_CARDINALITY_LIMIT);
-            #[cfg(feature = "spec_unstable_metrics_exemplars")]
+            #[cfg(feature = "metrics_exemplars")]
             let exemplars = ExemplarSampler::new(
                 if matches!(
                     kind,
@@ -439,7 +439,7 @@ where
                     self.pipeline.exemplar_filter
                 },
             );
-            #[cfg(not(feature = "spec_unstable_metrics_exemplars"))]
+            #[cfg(not(feature = "metrics_exemplars"))]
             let exemplars = ExemplarSampler::new();
 
             let params = AggregateParams {
@@ -741,8 +741,7 @@ impl Pipelines {
         res: Resource,
         readers: Vec<Box<dyn MetricReader>>,
         views: Vec<Arc<dyn View>>,
-        #[cfg(feature = "spec_unstable_metrics_exemplars")]
-        exemplar_filter: crate::metrics::ExemplarFilter,
+        #[cfg(feature = "metrics_exemplars")] exemplar_filter: crate::metrics::ExemplarFilter,
         aggregate_factory: Arc<dyn AggregateFactory>,
     ) -> Self {
         let mut pipes = Vec::with_capacity(readers.len());
@@ -751,7 +750,7 @@ impl Pipelines {
                 resource: res.clone(),
                 reader: r,
                 views: views.clone(),
-                #[cfg(feature = "spec_unstable_metrics_exemplars")]
+                #[cfg(feature = "metrics_exemplars")]
                 exemplar_filter,
                 aggregate_factory: Arc::clone(&aggregate_factory),
                 inner: Default::default(),

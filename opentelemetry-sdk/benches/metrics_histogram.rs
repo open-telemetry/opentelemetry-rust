@@ -50,7 +50,7 @@ fn create_histogram(name: &'static str) -> Histogram<u64> {
 /// Records into a histogram whose meter provider uses `filter`, with no span
 /// active — the shape of the hot path for a service that has exemplars enabled
 /// but is recording outside a sampled request.
-#[cfg(feature = "spec_unstable_metrics_exemplars")]
+#[cfg(feature = "metrics_exemplars")]
 fn histogram_record_with_exemplar_filter(c: &mut Criterion) {
     use opentelemetry_sdk::metrics::ExemplarFilter;
 
@@ -85,7 +85,7 @@ fn histogram_record_with_exemplar_filter(c: &mut Criterion) {
 /// Records inside a sampled span that carries a `tracestate`, so every
 /// measurement is eligible — the worst case for the default `TraceBased`
 /// filter, and the path where building the exemplar has to stay cheap.
-#[cfg(feature = "spec_unstable_metrics_exemplars")]
+#[cfg(feature = "metrics_exemplars")]
 fn histogram_record_inside_sampled_span(c: &mut Criterion) {
     use opentelemetry::trace::{
         SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId, TraceState,
@@ -130,7 +130,7 @@ fn histogram_record_inside_sampled_span(c: &mut Criterion) {
 /// state of a busy bucket, where nearly every offer is discarded; this measures
 /// the opposite extreme, the full cost of materializing an exemplar. Collection
 /// dominates the absolute number, so compare it to the `AlwaysOff` variant.
-#[cfg(feature = "spec_unstable_metrics_exemplars")]
+#[cfg(feature = "metrics_exemplars")]
 fn histogram_record_and_collect(c: &mut Criterion) {
     use opentelemetry::trace::{
         SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId, TraceState,
@@ -216,7 +216,7 @@ fn histogram_record_and_collect(c: &mut Criterion) {
 fn criterion_benchmark(c: &mut Criterion) {
     histogram_record(c);
 
-    #[cfg(feature = "spec_unstable_metrics_exemplars")]
+    #[cfg(feature = "metrics_exemplars")]
     histogram_record_with_exemplar_filter(c);
 
     let attribute_values: [String; 10] = (1..=10)

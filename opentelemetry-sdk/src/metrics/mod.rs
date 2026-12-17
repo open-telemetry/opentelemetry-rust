@@ -44,7 +44,7 @@
 pub(crate) mod aggregation;
 pub mod data;
 mod error;
-#[cfg(feature = "spec_unstable_metrics_exemplars")]
+#[cfg(feature = "metrics_exemplars")]
 mod exemplar;
 pub mod exporter;
 pub(crate) mod instrument;
@@ -74,8 +74,8 @@ pub mod in_memory_exporter;
 pub use in_memory_exporter::{InMemoryMetricExporter, InMemoryMetricExporterBuilder};
 
 pub use aggregation::*;
-#[cfg(feature = "spec_unstable_metrics_exemplars")]
-#[cfg_attr(docsrs, doc(cfg(feature = "spec_unstable_metrics_exemplars")))]
+#[cfg(feature = "metrics_exemplars")]
+#[cfg_attr(docsrs, doc(cfg(feature = "metrics_exemplars")))]
 pub use exemplar::ExemplarFilter;
 #[cfg(feature = "experimental_metrics_custom_reader")]
 pub use manual_reader::*;
@@ -6908,7 +6908,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "testing", feature = "spec_unstable_metrics_exemplars"))]
+#[cfg(all(test, feature = "testing", feature = "metrics_exemplars"))]
 mod exemplar_tests {
     use opentelemetry::metrics::MeterProvider as _;
     use opentelemetry::trace::{SpanContext, TraceContextExt, TraceState};
