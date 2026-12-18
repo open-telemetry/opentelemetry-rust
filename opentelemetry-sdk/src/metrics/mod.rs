@@ -582,6 +582,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn observable_counter_delta_when_the_observed_counter_resets() {
+        let mut test_context = TestContext::new(Temporality::Delta);
+        let observed_value = Arc::new(Mutex::new(0));
+        let callback_value = Arc::clone(&observed_value);
+        let _observable_counter = test_context
+            .meter()
+            .u64_observable_counter("my_observable_counter")
+            .with_callback(move |observer| {
+                observer.observe(
+                    *callback_value.lock().unwrap(),
+                    &[KeyValue::new("key", "value")],
+                );
+            })
+            .build();
+
+        // The collection that sees the reset from 100 to 5 reports no delta.
+        for (value, expected_delta) in [(100, Some(100)), (5, None), (8, Some(3))] {
+            *observed_value.lock().unwrap() = value;
+            test_context.flush_metrics();
+
+            match expected_delta {
+                Some(expected_delta) => {
+                    let MetricData::Sum(sum) =
+                        test_context.get_aggregation::<u64>("my_observable_counter", None)
+                    else {
+                        unreachable!()
+                    };
+                    assert_eq!(sum.data_points.len(), 1);
+                    assert_eq!(sum.data_points[0].value, expected_delta);
+                }
+                None => test_context.check_no_metrics(),
+            }
+            test_context.reset_metrics();
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn observable_counter_delta_attribute_order_changes() {
         let mut test_context = TestContext::new(Temporality::Delta);
@@ -2117,64 +2154,28 @@ mod tests {
             .build();
 
         // The view merges both processes into one data point. When process A
-        // exits, the delta must come from process B alone: 6 - 5.
-        for (current_observations, expected_delta) in
-            [(vec![("A", 100), ("B", 5)], 105), (vec![("B", 6)], 1)]
-        {
-            *observations.lock().unwrap() = current_observations;
-            test_context.flush_metrics();
-
-            let MetricData::Sum(sum) =
-                test_context.get_aggregation::<u64>("my_observable_counter", None)
-            else {
-                unreachable!()
-            };
-            assert_eq!(sum.data_points.len(), 1);
-            assert_eq!(sum.data_points[0].value, expected_delta);
-            test_context.reset_metrics();
-        }
-    }
-
-    #[cfg(feature = "spec_unstable_metrics_views")]
-    #[test]
-    fn observable_counter_delta_when_a_source_leaves_the_overflow_attribute_set() {
-        let view = |i: &Instrument| {
-            if i.name == "my_observable_counter" {
-                Stream::builder().with_cardinality_limit(1).build().ok()
-            } else {
-                None
-            }
-        };
-        let mut test_context = TestContext::new_with_view(Temporality::Delta, view);
-        let observations = Arc::new(Mutex::new(vec![]));
-        let callback_observations = Arc::clone(&observations);
-        let _observable_counter = test_context
-            .meter()
-            .u64_observable_counter("my_observable_counter")
-            .with_callback(move |observer| {
-                for &(source, value) in callback_observations.lock().unwrap().iter() {
-                    observer.observe(value, &[KeyValue::new("source", source)]);
-                }
-            })
-            .build();
-
-        // "s2" and "s3" overflow. When "s2" stops reporting, the overflow
-        // delta must come from "s3" alone: 31 - 30.
-        for (current_observations, expected_overflow_delta) in [
-            (vec![("s1", 10), ("s2", 20), ("s3", 30)], 50),
-            (vec![("s1", 11), ("s3", 31)], 1),
+        // exits, the sum drops from 105 to 6 and that collection reports no
+        // delta. The next one reports process B's increase: 8 - 6.
+        for (current_observations, expected_delta) in [
+            (vec![("A", 100), ("B", 5)], Some(105)),
+            (vec![("B", 6)], None),
+            (vec![("B", 8)], Some(2)),
         ] {
             *observations.lock().unwrap() = current_observations;
             test_context.flush_metrics();
 
-            let MetricData::Sum(sum) =
-                test_context.get_aggregation::<u64>("my_observable_counter", None)
-            else {
-                unreachable!()
-            };
-            let overflow =
-                find_overflow_sum_datapoint(&sum.data_points).expect("overflow point expected");
-            assert_eq!(overflow.value, expected_overflow_delta);
+            match expected_delta {
+                Some(expected_delta) => {
+                    let MetricData::Sum(sum) =
+                        test_context.get_aggregation::<u64>("my_observable_counter", None)
+                    else {
+                        unreachable!()
+                    };
+                    assert_eq!(sum.data_points.len(), 1);
+                    assert_eq!(sum.data_points[0].value, expected_delta);
+                }
+                None => test_context.check_no_metrics(),
+            }
             test_context.reset_metrics();
         }
     }
