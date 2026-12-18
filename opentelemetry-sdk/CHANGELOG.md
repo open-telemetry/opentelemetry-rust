@@ -2,6 +2,10 @@
 
 ## vNext
 
+- Fix a panic in the `Base2ExponentialHistogram` aggregation when one stream
+  records both a subnormal value and a value near `f64::MAX` at a `max_scale`
+  of 20: the distance between the two buckets overflowed `i32`.
+  ([#3905](https://github.com/open-telemetry/opentelemetry-rust/pull/3905))
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
