@@ -82,13 +82,14 @@ impl<'a> OtelTraceState<'a> {
         out
     }
 
-    /// Returns `true` if [`serialize`](Self::serialize) would reproduce the original value
-    /// exactly (an absent entry counts as empty), without allocating.
-    pub(crate) fn serializes_to_original(&self, threshold: Option<Threshold>) -> bool {
-        let Some(original) = self.original else {
-            return threshold.is_none();
-        };
-        let mut matcher = Matcher::new(original);
+    /// Returns `true` if [`serialize`](Self::serialize) would produce exactly `expected`, without
+    /// allocating. An absent entry (`None`) matches an empty serialization.
+    pub(crate) fn serializes_to(
+        &self,
+        expected: Option<&str>,
+        threshold: Option<Threshold>,
+    ) -> bool {
+        let mut matcher = Matcher::new(expected.unwrap_or_default());
         let _ = self.write_to(threshold, &mut matcher);
         matcher.matched()
     }
@@ -335,7 +336,7 @@ mod tests {
             let ot = OtelTraceState::parse(Some(input));
             assert_eq!(ot.serialize(threshold), want, "case: {name}");
             assert_eq!(
-                ot.serializes_to_original(threshold),
+                ot.serializes_to(Some(input), threshold),
                 input == want,
                 "case: {name}"
             );
@@ -343,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn serializes_to_original_detects_canonical_values() {
+    fn serializes_to_detects_canonical_values() {
         let th8 = Threshold::from_th_value("8");
         for (input, threshold, want) in [
             ("th:8;rv:0123456789abcd;foo:bar", th8, true),
@@ -360,7 +361,7 @@ mod tests {
         ] {
             let ot = OtelTraceState::parse(Some(input));
             assert_eq!(
-                ot.serializes_to_original(threshold),
+                ot.serializes_to(Some(input), threshold),
                 want,
                 "{input} with {threshold:?}"
             );
@@ -368,10 +369,32 @@ mod tests {
     }
 
     #[test]
+    fn serializes_to_compares_against_another_value() {
+        let th8 = Threshold::from_th_value("8");
+        let ot = OtelTraceState::parse(Some("th:0;foo:bar"));
+        for (expected, threshold, want) in [
+            (Some("th:8;foo:bar"), th8, true),
+            (Some("th:0;foo:bar"), th8, false),
+            (Some("foo:bar"), None, true),
+            (None, None, false),
+            (Some(""), None, false),
+        ] {
+            assert_eq!(
+                ot.serializes_to(expected, threshold),
+                want,
+                "{expected:?} with {threshold:?}"
+            );
+        }
+        let empty = OtelTraceState::parse(Some("th:bad"));
+        assert!(empty.serializes_to(None, None), "nothing to encode");
+        assert!(empty.serializes_to(Some(""), None));
+    }
+
+    #[test]
     fn absent_entry_parses_empty() {
         let ot = OtelTraceState::parse(None);
-        assert!(ot.serializes_to_original(None));
-        assert!(!ot.serializes_to_original(Some(Threshold::ALWAYS_SAMPLE)));
+        assert!(ot.serializes_to(None, None));
+        assert!(!ot.serializes_to(None, Some(Threshold::ALWAYS_SAMPLE)));
         assert_eq!(ot.threshold(), None);
         assert_eq!(ot.randomness(), None);
         assert_eq!(ot.serialize(None), "");

@@ -9,6 +9,7 @@ use opentelemetry::{
     trace::{Link, SpanKind, TraceContextExt, TraceId, TraceState},
     Context, KeyValue,
 };
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -31,18 +32,6 @@ use std::sync::Arc;
 ///    threshold, and removes `th` otherwise. Explicit randomness (`rv`) is never modified.
 ///
 /// A parent span context from a different trace is treated as absent.
-///
-/// # Example
-///
-/// ```
-/// use opentelemetry_sdk::trace::{ComposableSampler, CompositeSampler, SdkTracerProvider};
-///
-/// // Respect the parent's decision; sample 10% of root spans.
-/// let sampler = CompositeSampler::new(ComposableSampler::parent_threshold(
-///     ComposableSampler::probability(0.1),
-/// ));
-/// let provider = SdkTracerProvider::builder().with_sampler(sampler).build();
-/// ```
 ///
 /// # Status
 ///
@@ -85,15 +74,30 @@ impl CompositeSampler {
 
 impl CompositeSampler {
     /// Returns `base` with its `ot` entry replaced by the serialized `ot` state.
+    ///
+    /// When `base` already holds that exact `ot` value, it is returned unchanged: reinserting
+    /// would move `ot` to the front and reorder members that were not modified.
     fn with_ot(
         &self,
-        base: &TraceState,
+        base: Cow<'_, TraceState>,
         ot: &OtelTraceState<'_>,
         threshold: Option<Threshold>,
     ) -> TraceState {
+        let current = base.get(OTEL_TRACE_STATE_KEY);
+        // Fast path: compare without allocating the new value.
+        if ot.serializes_to(current, threshold) {
+            return base.into_owned();
+        }
         let value = self.encode_ot(ot, threshold);
         if value.is_empty() {
+            if current.is_none() {
+                return base.into_owned();
+            }
             base.delete(OTEL_TRACE_STATE_KEY)
+        } else if current == Some(value.as_str()) {
+            // `th` was left out because it would overflow the value, and the result is what
+            // `base` already has.
+            base.into_owned()
         } else {
             // The value only contains validated sub-fields within the length limit, so this
             // cannot fail, fall back to removing the entry rather than propagating a stale one.
@@ -192,20 +196,20 @@ impl ShouldSample for CompositeSampler {
             SamplingDecision::Drop
         };
 
-        let trace_state = match trace_state_provider {
-            // Nothing to change: avoid allocating a new TraceState.
-            None if ot.serializes_to_original(reliable_threshold) => parent_trace_state.clone(),
-            None => self.with_ot(parent_trace_state, &ot, reliable_threshold),
-            Some(provider) => self.with_ot(
-                &provider(parent_trace_state, &decision),
-                &ot,
-                reliable_threshold,
-            ),
+        let base = match trace_state_provider {
+            None => Cow::Borrowed(parent_trace_state),
+            Some(provider) => Cow::Owned(provider(parent_trace_state, &decision)),
         };
+        let trace_state = self.with_ot(base, &ot, reliable_threshold);
 
         SamplingResult {
             decision,
-            attributes: if sampled { attributes } else { Vec::new() },
+            // The specification forbids evaluating the attributes of a dropped span.
+            attributes: if sampled {
+                attributes.into_vec()
+            } else {
+                Vec::new()
+            },
             trace_state,
         }
     }

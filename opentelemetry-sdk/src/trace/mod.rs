@@ -39,9 +39,9 @@ pub use provider::{SdkTracerProvider, TracerProviderBuilder};
 #[cfg(feature = "experimental_trace_consistent_sampling")]
 #[cfg_attr(docsrs, doc(cfg(feature = "experimental_trace_consistent_sampling")))]
 pub use sampler::{
-    CloneShouldSampleComposable, ComposableSampler, CompositeSampler, ProbabilitySampler,
-    Randomness, SamplingIntent, SamplingParameters, ShouldSampleComposable, Threshold,
-    TraceStateProvider,
+    CloneShouldSampleComposable, ComposableSampler, CompositeSampler, IntentAttributes,
+    ProbabilitySampler, Randomness, SamplingIntent, SamplingParameters, ShouldSampleComposable,
+    Threshold, TraceStateProvider,
 };
 pub use sampler::{ParentBasedSampler, Sampler, SamplingDecision, SamplingResult, ShouldSample};
 pub use span::{FinishedSpan, Span};

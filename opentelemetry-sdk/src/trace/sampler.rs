@@ -12,8 +12,8 @@ mod probability;
 
 #[cfg(feature = "experimental_trace_consistent_sampling")]
 pub use composite::{
-    CloneShouldSampleComposable, ComposableSampler, CompositeSampler, Randomness, SamplingIntent,
-    SamplingParameters, ShouldSampleComposable, Threshold, TraceStateProvider,
+    CloneShouldSampleComposable, ComposableSampler, CompositeSampler, IntentAttributes, Randomness,
+    SamplingIntent, SamplingParameters, ShouldSampleComposable, Threshold, TraceStateProvider,
 };
 #[cfg(feature = "experimental_trace_consistent_sampling")]
 pub use probability::ProbabilitySampler;
