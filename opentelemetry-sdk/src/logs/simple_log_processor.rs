@@ -133,6 +133,9 @@ impl<T: LogExporter> SimpleLogProcessor<T> {
 
 impl<T: LogExporter> LogProcessor for SimpleLogProcessor<T> {
     fn emit(&self, record: &mut SdkLogRecord, instrumentation: &InstrumentationScope) {
+        let Some(_reentrancy_guard) = crate::util::enter_simple_export() else {
+            return;
+        };
         let _suppress_guard = Context::enter_telemetry_suppressed_scope();
         // noop after shutdown
         if self.is_shutdown.load(std::sync::atomic::Ordering::Relaxed) {
@@ -155,7 +158,7 @@ impl<T: LogExporter> LogProcessor for SimpleLogProcessor<T> {
                 // Matches BatchLogProcessor, which records success before export.
                 #[cfg(feature = "experimental_metrics_bound_instruments")]
                 self.processed_success.add(1);
-                futures_executor::block_on(exporter.export(LogBatch::new(log_tuple)))
+                crate::util::block_on(exporter.export(LogBatch::new(log_tuple)))
             }
             Err(_) => Err(OTelSdkError::InternalFailure(
                 "SimpleLogProcessor mutex poison".into(),
@@ -208,6 +211,9 @@ impl<T: LogExporter> LogProcessor for SimpleLogProcessor<T> {
         target: &str,
         name: Option<&str>,
     ) -> bool {
+        if crate::util::in_simple_export() {
+            return false;
+        }
         if let Ok(exporter) = self.exporter.lock() {
             exporter.event_enabled(level, target, name)
         } else {
@@ -265,6 +271,80 @@ mod tests {
         fn shutdown_with_timeout(&self, _timeout: time::Duration) -> OTelSdkResult {
             Ok(())
         }
+    }
+
+    #[test]
+    fn simple_log_processor_emit_during_tls_teardown_does_not_panic() {
+        struct Probe(SimpleLogProcessor<crate::logs::InMemoryLogExporter>);
+
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                self.0
+                    .emit(&mut SdkLogRecord::new(), &InstrumentationScope::default());
+            }
+        }
+
+        thread_local! {
+            static BEFORE: std::cell::OnceCell<Probe> = const { std::cell::OnceCell::new() };
+            static AFTER: std::cell::OnceCell<Probe> = const { std::cell::OnceCell::new() };
+        }
+
+        // Leave Context untouched until Drop and cover both TLS destructor orders.
+        let exporter = InMemoryLogExporterBuilder::default().build();
+        let before = Probe(SimpleLogProcessor::new(exporter.clone()));
+        let after = Probe(SimpleLogProcessor::new(exporter.clone()));
+        std::thread::spawn(move || {
+            BEFORE.with(|slot| assert!(slot.set(before).is_ok()));
+            futures_executor::block_on(async {});
+        })
+        .join()
+        .unwrap();
+        std::thread::spawn(move || {
+            futures_executor::block_on(async {});
+            AFTER.with(|slot| assert!(slot.set(after).is_ok()));
+        })
+        .join()
+        .unwrap();
+        assert_eq!(exporter.get_emitted_logs().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn simple_log_processor_direct_reentrant_emit_does_not_deadlock() {
+        #[derive(Debug)]
+        struct Exporter {
+            processor: std::sync::Weak<SimpleLogProcessor<Self>>,
+            count: Arc<AtomicUsize>,
+        }
+
+        impl LogExporter for Exporter {
+            async fn export(&self, batch: LogBatch<'_>) -> OTelSdkResult {
+                assert!(opentelemetry::Context::is_current_telemetry_suppressed());
+                self.count
+                    .fetch_add(batch.iter().count(), Ordering::Relaxed);
+                let processor = self.processor.upgrade().unwrap();
+                assert!(!processor.event_enabled(
+                    opentelemetry::logs::Severity::Error,
+                    "reentrant",
+                    None
+                ));
+                processor.emit(&mut SdkLogRecord::new(), &InstrumentationScope::default());
+                Ok(())
+            }
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let count = Arc::new(AtomicUsize::new(0));
+            let processor = Arc::new_cyclic(|weak| {
+                SimpleLogProcessor::new(Exporter {
+                    processor: weak.clone(),
+                    count: count.clone(),
+                })
+            });
+            processor.emit(&mut SdkLogRecord::new(), &InstrumentationScope::default());
+            tx.send(count.load(Ordering::Relaxed)).unwrap();
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
     }
 
     #[test]

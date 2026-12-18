@@ -346,6 +346,10 @@ impl<T: SpanExporter> SpanProcessor for SimpleSpanProcessor<T> {
         if !span.span_data().span_context.is_sampled() {
             return;
         }
+        // Avoid attaching a suppression context since get_active_span may hold an immutable borrow of CURRENT_CONTEXT.
+        let Some(_reentrancy_guard) = crate::util::enter_simple_export() else {
+            return;
+        };
         let span = span.into_owned();
 
         // noop after shutdown
@@ -366,7 +370,7 @@ impl<T: SpanExporter> SpanProcessor for SimpleSpanProcessor<T> {
                 // exporter, independent of the export outcome, per semconv.
                 #[cfg(feature = "experimental_metrics_bound_instruments")]
                 self.processed_success.add(1);
-                futures_executor::block_on(exporter.export(vec![span]))
+                crate::util::block_on(exporter.export(vec![span]))
             }
             Err(_) => Err(OTelSdkError::InternalFailure(
                 "SimpleSpanProcessor mutex poison".into(),
@@ -1298,6 +1302,75 @@ mod tests {
     };
     use std::fmt::Debug;
     use std::time::Duration;
+
+    #[test]
+    fn simple_span_processor_on_end_during_tls_teardown_does_not_panic() {
+        struct Probe(SimpleSpanProcessor<crate::trace::InMemorySpanExporter>);
+
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                self.0
+                    .on_end(FinishedSpan::borrowed(&new_test_export_span_data()));
+            }
+        }
+
+        thread_local! {
+            static BEFORE: std::cell::OnceCell<Probe> = const { std::cell::OnceCell::new() };
+            static AFTER: std::cell::OnceCell<Probe> = const { std::cell::OnceCell::new() };
+        }
+
+        // Leave Context untouched until Drop and cover both TLS destructor orders.
+        let exporter = InMemorySpanExporterBuilder::new().build();
+        let before = Probe(SimpleSpanProcessor::new(exporter.clone()));
+        let after = Probe(SimpleSpanProcessor::new(exporter.clone()));
+        std::thread::spawn(move || {
+            BEFORE.with(|slot| assert!(slot.set(before).is_ok()));
+            futures_executor::block_on(async {});
+        })
+        .join()
+        .unwrap();
+        std::thread::spawn(move || {
+            futures_executor::block_on(async {});
+            AFTER.with(|slot| assert!(slot.set(after).is_ok()));
+        })
+        .join()
+        .unwrap();
+        assert_eq!(exporter.get_finished_spans().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn simple_span_processor_reentrant_on_end_does_not_deadlock() {
+        #[derive(Debug)]
+        struct Exporter {
+            processor: std::sync::Weak<SimpleSpanProcessor<Self>>,
+            count: Arc<AtomicUsize>,
+        }
+
+        impl SpanExporter for Exporter {
+            async fn export(&self, batch: Vec<SpanData>) -> OTelSdkResult {
+                self.count.fetch_add(batch.len(), Ordering::Relaxed);
+                self.processor
+                    .upgrade()
+                    .unwrap()
+                    .on_end(FinishedSpan::borrowed(&new_test_export_span_data()));
+                Ok(())
+            }
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let count = Arc::new(AtomicUsize::new(0));
+            let processor = Arc::new_cyclic(|weak| {
+                SimpleSpanProcessor::new(Exporter {
+                    processor: weak.clone(),
+                    count: count.clone(),
+                })
+            });
+            processor.on_end(FinishedSpan::borrowed(&new_test_export_span_data()));
+            tx.send(count.load(Ordering::Relaxed)).unwrap();
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
+    }
 
     #[test]
     fn simple_span_processor_on_end_calls_export() {

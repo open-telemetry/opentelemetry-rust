@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Avoid panicking and re-entrant export deadlocks in `SimpleLogProcessor::emit`
+  and `SimpleSpanProcessor::on_end` during thread-local storage (TLS) teardown
+  ([#3921](https://github.com/open-telemetry/opentelemetry-rust/issues/3921)).
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
