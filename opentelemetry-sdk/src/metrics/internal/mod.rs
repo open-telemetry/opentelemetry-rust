@@ -1,4 +1,6 @@
 mod aggregate;
+mod builder;
+mod exemplar;
 mod exponential_histogram;
 mod histogram;
 mod last_value;
@@ -16,9 +18,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::atomic::{AtomicI64, AtomicU64};
 use std::sync::{Arc, OnceLock, RwLock};
 
-pub(crate) use aggregate::{AggregateBuilder, AggregateFns, ComputeAggregation, Filter, Measure};
+pub(crate) use aggregate::{AggregateFns, ComputeAggregation, Filter, Measure};
 #[cfg(feature = "experimental_metrics_bound_instruments")]
 pub(crate) use aggregate::{BoundMeasure, NoopBoundMeasure};
+pub(crate) use builder::AggregateBuilder;
+pub(crate) use exemplar::{
+    AlignedHistogramBucketReservoir, DroppedAttributes, ExemplarOffer, ExemplarSampler, OfferRef,
+};
 pub(crate) use exponential_histogram::{EXPO_MAX_SCALE, EXPO_MIN_SCALE};
 #[cfg(feature = "experimental_metrics_bound_instruments")]
 use opentelemetry::otel_debug;
@@ -45,13 +51,19 @@ pub(crate) trait Aggregator {
     /// Some aggregators can do some computations before updating aggregator.
     /// This helps to reduce contention for aggregators because it makes
     /// [`Aggregator::update`] as short as possible.
-    type PreComputedValue;
+    type PreComputedValue<'a>;
 
     /// Called everytime a new attribute-set is stored.
     fn create(init: &Self::InitConfig) -> Self;
 
     /// Called for each measurement.
-    fn update(&self, value: Self::PreComputedValue);
+    fn update(&self, value: Self::PreComputedValue<'_>);
+
+    /// Overflow points lose the entire attribute set. Aggregators supporting
+    /// exemplars can retain those attributes on the sampled measurement.
+    fn update_overflow(&self, value: Self::PreComputedValue<'_>) {
+        self.update(value);
+    }
 
     /// Return current value and reset this instance
     fn clone_and_reset(&self, init: &Self::InitConfig) -> Self;
@@ -147,7 +159,7 @@ where
         self.count.load(Ordering::SeqCst) < self.cardinality_limit
     }
 
-    fn measure(&self, value: A::PreComputedValue, attributes: &[KeyValue]) {
+    fn measure(&self, value: A::PreComputedValue<'_>, attributes: &[KeyValue]) {
         if attributes.is_empty() {
             self.no_attribute_tracker.aggregator.update(value);
             self.no_attribute_tracker
@@ -201,13 +213,13 @@ where
 
             self.count.fetch_add(1, Ordering::SeqCst);
         } else if let Some(overflow_value) = trackers.get(stream_overflow_attributes()) {
-            overflow_value.aggregator.update(value);
+            overflow_value.aggregator.update_overflow(value);
             overflow_value
                 .has_been_updated
                 .store(true, Ordering::Release);
         } else {
             let new_tracker = TrackerEntry::<A>::new(&self.config);
-            new_tracker.aggregator.update(value);
+            new_tracker.aggregator.update_overflow(value);
             new_tracker.has_been_updated.store(true, Ordering::Release);
             trackers.insert(
                 Box::from(stream_overflow_attributes()),
@@ -232,11 +244,18 @@ where
     /// silently dropped rather than panicking on the user's hot path.
     #[cfg(feature = "experimental_metrics_bound_instruments")]
     fn bind(&self, attributes: &[KeyValue]) -> Option<Arc<TrackerEntry<A>>> {
+        self.bind_with_overflow(attributes)
+            .map(|(tracker, _)| tracker)
+    }
+
+    /// The second result indicates whether binding discarded the attributes.
+    #[cfg(feature = "experimental_metrics_bound_instruments")]
+    fn bind_with_overflow(&self, attributes: &[KeyValue]) -> Option<(Arc<TrackerEntry<A>>, bool)> {
         if attributes.is_empty() {
             self.no_attribute_tracker
                 .bound_count
                 .fetch_add(1, Ordering::Relaxed);
-            return Some(Arc::clone(&self.no_attribute_tracker));
+            return Some((Arc::clone(&self.no_attribute_tracker), false));
         }
 
         let sorted_attrs = sort_and_dedup(attributes);
@@ -248,12 +267,12 @@ where
         &self,
         original: &[KeyValue],
         sorted_attrs: Vec<KeyValue>,
-    ) -> Option<Arc<TrackerEntry<A>>> {
+    ) -> Option<(Arc<TrackerEntry<A>>, bool)> {
         // Fast path: read lock lookup using the canonical (sorted) key.
         if let Ok(trackers) = self.trackers.read() {
             if let Some(tracker) = trackers.get(sorted_attrs.as_slice()) {
                 tracker.bound_count.fetch_add(1, Ordering::Relaxed);
-                return Some(Arc::clone(tracker));
+                return Some((Arc::clone(tracker), false));
             }
         }
 
@@ -266,7 +285,7 @@ where
         // Recheck after acquiring write lock.
         if let Some(tracker) = trackers.get(sorted_attrs.as_slice()) {
             tracker.bound_count.fetch_add(1, Ordering::Relaxed);
-            return Some(Arc::clone(tracker));
+            return Some((Arc::clone(tracker), false));
         }
 
         if self.is_under_cardinality_limit() {
@@ -280,7 +299,7 @@ where
             }
             trackers.insert(sorted_attrs.into_boxed_slice(), new_tracker.clone());
             self.count.fetch_add(1, Ordering::SeqCst);
-            Some(new_tracker)
+            Some((new_tracker, false))
         } else {
             // Over cardinality limit — bind directly to the overflow tracker so
             // the bound handle keeps its perf contract (no per-call lookup) and
@@ -302,7 +321,7 @@ where
                 name: "BoundInstrument.CardinalityOverflow",
                 message = "bind() called at cardinality limit, attributing to overflow bucket"
             );
-            Some(overflow_tracker)
+            Some((overflow_tracker, true))
         }
     }
 
