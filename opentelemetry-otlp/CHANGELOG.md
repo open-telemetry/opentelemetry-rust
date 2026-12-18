@@ -2,6 +2,11 @@
 
 ## vNext
 
+- Fix headers and gRPC metadata set through the builder being overridden by
+  `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_<SIGNAL>_HEADERS`. When
+  the same header name is set in both places, the value set in code now wins,
+  as documented. Headers that only appear in the environment are still sent.
+  ([#3899](https://github.com/open-telemetry/opentelemetry-rust/pull/3899))
 - Document how to use and update a load-balanced Tonic channel for OTLP/gRPC.
 
 - Update `zstd` dependency version to 0.14.3, which addresses
