@@ -52,7 +52,9 @@ pub mod any_value {
         /// Profiling signal and process the data as if this value were absent or
         /// empty, ignoring its semantic content for the non-Profiling signal.
         ///
-        /// Status: \[Development\]
+        /// Status: \[Alpha\]
+        ///
+        /// \[Since v1.10.0\]
         #[prost(int32, tag = "8")]
         StringValueStrindex(i32),
     }
@@ -95,14 +97,14 @@ pub struct KeyValueList {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct KeyValue {
     /// The key name of the pair.
-    /// key_ref MUST NOT be set if key is used.
+    /// key_strindex MUST be zero if key is non-empty.
     #[prost(string, tag = "1")]
     pub key: ::prost::alloc::string::String,
     /// The value of the pair.
     #[prost(message, optional, tag = "2")]
     pub value: ::core::option::Option<AnyValue>,
     /// Reference to the string key in ProfilesDictionary.string_table.
-    /// key MUST NOT be set if key_strindex is used.
+    /// key MUST be empty if key_strindex is non-zero.
     ///
     /// Note: This is currently used exclusively in the Profiling signal.
     /// Implementers of OTLP receivers for signals other than Profiling should
@@ -111,7 +113,9 @@ pub struct KeyValue {
     /// Profiling signal and process the data as if this value were absent or
     /// empty, ignoring its semantic content for the non-Profiling signal.
     ///
-    /// Status: \[Development\]
+    /// Status: \[Alpha\]
+    ///
+    /// \[Since v1.10.0\]
     #[prost(int32, tag = "3")]
     #[cfg_attr(
         feature = "with-serde",
@@ -151,6 +155,8 @@ pub struct InstrumentationScope {
 /// Entity represents an object of interest associated with produced telemetry: e.g spans, metrics, profiles, or logs.
 ///
 /// Status: \[Development\]
+///
+/// \[Since v1.6.0\]
 #[cfg_attr(feature = "with-schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "with-serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "with-serde", serde(rename_all = "camelCase"))]
