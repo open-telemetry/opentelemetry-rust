@@ -399,11 +399,12 @@ where
     }
 
     /// Iterate through all attribute sets, populate `DataPoints` and reset by draining the map.
+    /// Attribute sets for which `map_fn` returns `None` produce no data point.
     /// This is used for asynchronous instruments (Observable/PrecomputedSum) in both Delta and
     /// Cumulative temporality modes, where map clearing is needed for staleness detection.
     pub(crate) fn drain_and_reset<Res, MapFn>(&self, dest: &mut Vec<Res>, mut map_fn: MapFn)
     where
-        MapFn: FnMut(Vec<KeyValue>, A) -> Res,
+        MapFn: FnMut(Vec<KeyValue>, A) -> Option<Res>,
     {
         prepare_data(dest, self.count.load(Ordering::SeqCst));
         if self
@@ -411,7 +412,7 @@ where
             .has_been_updated
             .swap(false, Ordering::AcqRel)
         {
-            dest.push(map_fn(
+            dest.extend(map_fn(
                 vec![],
                 self.no_attribute_tracker
                     .aggregator
@@ -433,7 +434,7 @@ where
         let mut seen = HashSet::new();
         for (attrs, tracker) in old_trackers {
             if seen.insert(Arc::as_ptr(&tracker)) {
-                dest.push(map_fn(
+                dest.extend(map_fn(
                     attrs.into_vec(),
                     tracker.aggregator.clone_and_reset(&self.config),
                 ));

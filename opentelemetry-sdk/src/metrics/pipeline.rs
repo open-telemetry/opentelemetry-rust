@@ -81,7 +81,7 @@ impl Pipeline {
     }
 
     /// Registers a single instrument callback to be run when `produce` is called.
-    fn add_callback(&self, callback: GenericCallback) {
+    pub(crate) fn add_callback(&self, callback: GenericCallback) {
         let _ = self
             .inner
             .lock()
@@ -731,16 +731,6 @@ impl Pipelines {
         Pipelines(pipes)
     }
 
-    pub(crate) fn register_callback<F>(&self, callback: F)
-    where
-        F: Fn() + Send + Sync + 'static,
-    {
-        let cb = Arc::new(callback);
-        for pipe in &self.0 {
-            pipe.add_callback(cb.clone())
-        }
-    }
-
     /// Force flush all pipelines
     pub(crate) fn force_flush(&self) -> OTelSdkResult {
         let mut errs = vec![];
@@ -776,6 +766,9 @@ impl Pipelines {
     }
 }
 
+/// The measures of an instrument that a single pipeline collects.
+pub(crate) type PipelineMeasures<T> = (Arc<Pipeline>, Vec<Arc<dyn internal::Measure<T>>>);
+
 /// resolver facilitates resolving aggregate functions an instrument calls to
 /// aggregate measurements with while updating all pipelines that need to pull from
 /// those aggregations.
@@ -806,21 +799,36 @@ where
         id: Instrument,
         boundaries: Option<Vec<f64>>,
     ) -> MetricResult<Vec<Arc<dyn internal::Measure<T>>>> {
-        let (mut measures, mut errs) = (vec![], vec![]);
+        let pipeline_measures = self.measures_by_pipeline(id, boundaries)?;
+        Ok(pipeline_measures
+            .into_iter()
+            .flat_map(|(_, measures)| measures)
+            .collect())
+    }
+
+    /// The measures that must be updated by the instrument defined by key,
+    /// grouped by the pipeline that collects them.
+    ///
+    /// Pipelines whose views drop the instrument are omitted.
+    pub(crate) fn measures_by_pipeline(
+        &self,
+        id: Instrument,
+        boundaries: Option<Vec<f64>>,
+    ) -> MetricResult<Vec<PipelineMeasures<T>>> {
+        let (mut pipeline_measures, mut errs) = (vec![], vec![]);
 
         for inserter in &self.inserters {
             match inserter.instrument(id.clone(), boundaries.as_deref()) {
-                Ok(ms) => measures.extend(ms),
+                Ok(measures) if measures.is_empty() => {}
+                Ok(measures) => {
+                    pipeline_measures.push((Arc::clone(&inserter.pipeline), measures));
+                }
                 Err(err) => errs.push(err),
             }
         }
 
         if errs.is_empty() {
-            if measures.is_empty() {
-                // TODO: Emit internal log that measurements from the instrument
-                // are being dropped due to view configuration
-            }
-            Ok(measures)
+            Ok(pipeline_measures)
         } else {
             Err(MetricError::Other(format!("{errs:?}")))
         }
