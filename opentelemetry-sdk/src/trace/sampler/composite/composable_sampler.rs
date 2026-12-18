@@ -1,4 +1,6 @@
-use super::{SamplingIntent, SamplingParameters, ShouldSampleComposable, Threshold};
+use super::{
+    IntentAttributes, SamplingIntent, SamplingParameters, ShouldSampleComposable, Threshold,
+};
 use opentelemetry::KeyValue;
 
 /// The built-in composable samplers defined by the specification.
@@ -6,22 +8,6 @@ use opentelemetry::KeyValue;
 /// Wrap one in a [`CompositeSampler`](crate::trace::CompositeSampler) to use it as a tracer
 /// provider's sampler. Custom samplers can be combined with these by implementing
 /// [`ShouldSampleComposable`].
-///
-/// # Example
-///
-/// ```
-/// use opentelemetry::KeyValue;
-/// use opentelemetry_sdk::trace::{ComposableSampler, CompositeSampler, SdkTracerProvider};
-///
-/// // Follow the parent's decision. Sample 25% of root spans and tag them.
-/// let root = ComposableSampler::annotating(
-///     [KeyValue::new("sampling.rule", "root-25pct")],
-///     ComposableSampler::probability(0.25),
-/// );
-/// let provider = SdkTracerProvider::builder()
-///     .with_sampler(CompositeSampler::new(ComposableSampler::parent_threshold(root)))
-///     .build();
-/// ```
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum ComposableSampler {
@@ -106,14 +92,9 @@ impl ShouldSampleComposable for ComposableSampler {
                     // Attributes are only added to sampled spans.
                     return intent;
                 }
-                if intent.attributes.is_empty() {
-                    intent.attributes.clone_from(attributes);
-                } else {
-                    intent
-                        .attributes
-                        .retain(|kv| !attributes.iter().any(|a| a.key == kv.key));
-                    intent.attributes.extend(attributes.iter().cloned());
-                }
+                // Borrowed, so nothing is cloned unless the span is sampled.
+                intent.attributes = std::mem::take(&mut intent.attributes)
+                    .merge(IntentAttributes::borrowed(attributes));
                 intent
             }
         }

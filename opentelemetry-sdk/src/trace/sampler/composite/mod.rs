@@ -3,7 +3,7 @@
 //!
 //! A [`ShouldSampleComposable`] does not decide whether a span is sampled. It returns a
 //! [`SamplingIntent`]: the [`Threshold`] it would like to sample at, whether that threshold can be
-//! used for adjusted-count estimation, and the attributes and TraceState changes to apply. A
+//! used for adjusted-count estimation and the attributes and TraceState changes to apply. A
 //! [`CompositeSampler`] turns the intent into a [`SamplingDecision`] and maintains the
 //! consistent-probability `th` value in the OpenTelemetry `ot` TraceState entry.
 
@@ -30,42 +30,9 @@ use std::fmt;
 /// while a single [`CompositeSampler`] makes the final decision and keeps the consistent
 /// probability sampling TraceState correct.
 ///
-/// Implementations must not modify the `ot` TraceState entry; the [`CompositeSampler`] owns it.
+/// Implementations must not modify the `ot` TraceState entry. The [`CompositeSampler`] owns it.
 /// Like [`ShouldSample`](crate::trace::ShouldSample), implementations must be [`Clone`] (through
 /// the blanket [`CloneShouldSampleComposable`] implementation) so samplers can be boxed and cloned.
-///
-/// # Example
-///
-/// A sampler that samples `GET /health` spans at 1% and delegates everything else:
-///
-/// ```
-/// use opentelemetry_sdk::trace::{
-///     ComposableSampler, CompositeSampler, SamplingIntent, SamplingParameters,
-///     ShouldSampleComposable, Threshold,
-/// };
-///
-/// #[derive(Clone, Debug)]
-/// struct HealthCheckSampler {
-///     health: Option<Threshold>,
-///     fallback: ComposableSampler,
-/// }
-///
-/// impl ShouldSampleComposable for HealthCheckSampler {
-///     fn sampling_intent(&self, params: &SamplingParameters<'_>) -> SamplingIntent<'_> {
-///         if params.name() == "GET /health" {
-///             // `adjusted_count_reliable` is true: the threshold is applied consistently.
-///             SamplingIntent::new(self.health, true)
-///         } else {
-///             self.fallback.sampling_intent(params)
-///         }
-///     }
-/// }
-///
-/// let sampler = CompositeSampler::new(HealthCheckSampler {
-///     health: Threshold::from_probability(0.01),
-///     fallback: ComposableSampler::parent_threshold(ComposableSampler::AlwaysOn),
-/// });
-/// ```
 pub trait ShouldSampleComposable: CloneShouldSampleComposable + Send + Sync + fmt::Debug {
     /// Returns the [`SamplingIntent`] for a span about to be created.
     fn sampling_intent(&self, params: &SamplingParameters<'_>) -> SamplingIntent<'_>;
@@ -125,7 +92,10 @@ pub struct SamplingIntent<'a> {
     pub adjusted_count_reliable: bool,
 
     /// Attributes to add to the span if it is sampled.
-    pub attributes: Vec<KeyValue>,
+    ///
+    /// They are only evaluated after a positive sampling decision, so a dropped span does not pay
+    /// for building them.
+    pub attributes: IntentAttributes<'a>,
 
     /// Computes the span's TraceState from the parent's TraceState and the final decision.
     ///
@@ -140,7 +110,7 @@ impl<'a> SamplingIntent<'a> {
         SamplingIntent {
             threshold,
             adjusted_count_reliable,
-            attributes: Vec::new(),
+            attributes: IntentAttributes::default(),
             trace_state_provider: None,
         }
     }
@@ -151,8 +121,30 @@ impl<'a> SamplingIntent<'a> {
     }
 
     /// Sets the attributes to add to the span if it is sampled.
+    ///
+    /// The attributes are collected immediately. Prefer
+    /// [`with_borrowed_attributes`](Self::with_borrowed_attributes) or
+    /// [`with_attributes_provider`](Self::with_attributes_provider) on hot paths, so dropped
+    /// spans do not allocate.
     pub fn with_attributes(mut self, attributes: impl IntoIterator<Item = KeyValue>) -> Self {
-        self.attributes = attributes.into_iter().collect();
+        self.attributes = IntentAttributes::from_vec(attributes.into_iter().collect());
+        self
+    }
+
+    /// Sets attributes, borrowed from the sampler, to add to the span if it is sampled. They are
+    /// only cloned if the span is sampled.
+    pub fn with_borrowed_attributes(mut self, attributes: &'a [KeyValue]) -> Self {
+        self.attributes = IntentAttributes::borrowed(attributes);
+        self
+    }
+
+    /// Sets a function computing the attributes to add to the span. It is only called if the
+    /// span is sampled.
+    pub fn with_attributes_provider(
+        mut self,
+        provider: impl FnOnce() -> Vec<KeyValue> + 'a,
+    ) -> Self {
+        self.attributes = IntentAttributes::from_provider(provider);
         self
     }
 
@@ -178,6 +170,112 @@ impl fmt::Debug for SamplingIntent<'_> {
                 &self.trace_state_provider.as_ref().map(|_| "<fn>"),
             )
             .finish()
+    }
+}
+
+/// The attributes a [`SamplingIntent`] adds to a span if it is sampled.
+///
+/// The attributes can be owned, borrowed from the sampler, or computed by a provider function.
+/// Borrowed attributes are only cloned, and providers only called, when the
+/// [`CompositeSampler`] samples the span.
+#[derive(Default)]
+pub struct IntentAttributes<'a>(AttributesRepr<'a>);
+
+#[derive(Default)]
+enum AttributesRepr<'a> {
+    #[default]
+    Empty,
+    Borrowed(&'a [KeyValue]),
+    Owned(Vec<KeyValue>),
+    Provider(Box<dyn FnOnce() -> Vec<KeyValue> + 'a>),
+}
+
+impl<'a> IntentAttributes<'a> {
+    /// Attributes that are already collected.
+    pub fn from_vec(attributes: Vec<KeyValue>) -> Self {
+        if attributes.is_empty() {
+            Self::default()
+        } else {
+            IntentAttributes(AttributesRepr::Owned(attributes))
+        }
+    }
+
+    /// Attributes borrowed from the sampler, cloned only if the span is sampled.
+    pub fn borrowed(attributes: &'a [KeyValue]) -> Self {
+        if attributes.is_empty() {
+            Self::default()
+        } else {
+            IntentAttributes(AttributesRepr::Borrowed(attributes))
+        }
+    }
+
+    /// Attributes computed by `provider`, called only if the span is sampled.
+    pub fn from_provider(provider: impl FnOnce() -> Vec<KeyValue> + 'a) -> Self {
+        IntentAttributes(AttributesRepr::Provider(Box::new(provider)))
+    }
+
+    /// Returns `true` if no attributes were set. A provider counts as set, even if it would
+    /// return no attributes.
+    pub fn is_empty(&self) -> bool {
+        matches!(self.0, AttributesRepr::Empty)
+    }
+
+    /// Combines these attributes with `overrides`, whose values win on key conflicts.
+    ///
+    /// Nothing is evaluated until the result is: when both sides are set, the merge happens
+    /// lazily.
+    pub fn merge(self, overrides: IntentAttributes<'a>) -> Self {
+        if self.is_empty() {
+            return overrides;
+        }
+        if overrides.is_empty() {
+            return self;
+        }
+        Self::from_provider(move || {
+            let mut attributes = self.into_vec();
+            let overrides = overrides.into_vec();
+            attributes.retain(|kv| !overrides.iter().any(|o| o.key == kv.key));
+            attributes.extend(overrides);
+            attributes
+        })
+    }
+
+    /// Evaluates the attributes, calling the provider if there is one.
+    ///
+    /// The [`CompositeSampler`] calls this only for sampled spans. Composing samplers should
+    /// usually [`merge`](Self::merge) instead, to keep the evaluation deferred.
+    pub fn into_vec(self) -> Vec<KeyValue> {
+        match self.0 {
+            AttributesRepr::Empty => Vec::new(),
+            AttributesRepr::Borrowed(attributes) => attributes.to_vec(),
+            AttributesRepr::Owned(attributes) => attributes,
+            AttributesRepr::Provider(provider) => provider(),
+        }
+    }
+}
+
+impl From<Vec<KeyValue>> for IntentAttributes<'_> {
+    fn from(attributes: Vec<KeyValue>) -> Self {
+        Self::from_vec(attributes)
+    }
+}
+
+impl<'a> From<&'a [KeyValue]> for IntentAttributes<'a> {
+    fn from(attributes: &'a [KeyValue]) -> Self {
+        Self::borrowed(attributes)
+    }
+}
+
+impl fmt::Debug for IntentAttributes<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut f = f.debug_tuple("IntentAttributes");
+        match &self.0 {
+            AttributesRepr::Empty => f.field(&Vec::<KeyValue>::new()),
+            AttributesRepr::Borrowed(attributes) => f.field(attributes),
+            AttributesRepr::Owned(attributes) => f.field(attributes),
+            AttributesRepr::Provider(_) => f.field(&format_args!("<fn>")),
+        };
+        f.finish()
     }
 }
 
@@ -251,5 +349,63 @@ impl<'a> SamplingParameters<'a> {
     /// otherwise the least significant 56 bits of the trace ID.
     pub fn randomness(&self) -> Randomness {
         self.randomness
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn kv(key: &'static str, value: &'static str) -> KeyValue {
+        KeyValue::new(key, value)
+    }
+
+    #[test]
+    fn empty_attributes_are_empty() {
+        assert!(IntentAttributes::default().is_empty());
+        assert!(IntentAttributes::from_vec(Vec::new()).is_empty());
+        assert!(IntentAttributes::borrowed(&[]).is_empty());
+        assert!(!IntentAttributes::from_provider(Vec::new).is_empty());
+        assert!(IntentAttributes::default().into_vec().is_empty());
+    }
+
+    #[test]
+    fn merge_lets_overrides_win_and_defers_evaluation() {
+        let base = [kv("a", "base"), kv("b", "base")];
+        let called = Cell::new(false);
+        let merged =
+            IntentAttributes::borrowed(&base).merge(IntentAttributes::from_provider(|| {
+                called.set(true);
+                vec![kv("b", "over"), kv("c", "over")]
+            }));
+        assert!(!called.get(), "merging does not evaluate");
+        assert_eq!(
+            merged.into_vec(),
+            [kv("a", "base"), kv("b", "over"), kv("c", "over")]
+        );
+        assert!(called.get());
+
+        let only_base = IntentAttributes::borrowed(&base).merge(IntentAttributes::default());
+        assert_eq!(
+            format!("{only_base:?}"),
+            format!("IntentAttributes({base:?})")
+        );
+        let only_over = IntentAttributes::default().merge(vec![kv("c", "over")].into());
+        assert_eq!(only_over.into_vec(), [kv("c", "over")]);
+    }
+
+    #[test]
+    fn attributes_debug() {
+        assert_eq!(
+            format!("{:?}", IntentAttributes::default()),
+            "IntentAttributes([])"
+        );
+        assert_eq!(
+            format!("{:?}", IntentAttributes::from_provider(Vec::new)),
+            "IntentAttributes(<fn>)"
+        );
+        let intent = SamplingIntent::new(None, false).with_attributes([kv("a", "b")]);
+        assert!(format!("{intent:?}").contains(r#"attributes: IntentAttributes([KeyValue"#));
     }
 }
