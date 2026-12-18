@@ -147,6 +147,11 @@ impl Context {
     /// for cleanup. See [issue #2871](https://github.com/open-telemetry/opentelemetry-rust/issues/2871)
     /// for details.
     ///
+    /// # Behavior During Thread-Local Teardown
+    ///
+    /// If called during thread exit after the thread-local context storage has
+    /// been destroyed, this method returns an empty [`Context`] instead of panicking.
+    ///
     /// # Examples
     ///
     /// ```
@@ -176,6 +181,10 @@ impl Context {
     ///
     /// Note: This function will panic if you attempt to attach another context
     /// while the current one is still borrowed.
+    ///
+    /// If called during thread exit after the thread-local context storage has
+    /// been destroyed, this method invokes `f` with an empty [`Context`] instead
+    /// of panicking.
     pub fn map_current<T>(f: impl FnOnce(&Context) -> T) -> T {
         let mut f = Some(f);
         CURRENT_CONTEXT
@@ -303,6 +312,12 @@ impl Context {
     /// Dropping the returned [`ContextGuard`] will reset the current context to the
     /// previous value.
     ///
+    /// # Behavior During Thread-Local Teardown
+    ///
+    /// During thread exit, once the thread-local context storage has been
+    /// destroyed, attaching a context becomes a no-op. This method drops `self`
+    /// and returns a no-op [`ContextGuard`]. This also applies to contexts
+    /// attached by [`Context::enter_telemetry_suppressed_scope`].
     ///
     /// # Examples
     ///
@@ -443,6 +458,10 @@ impl Context {
     ///
     /// OTel SDK components would check `is_current_telemetry_suppressed()` before
     /// generating new telemetry, but not end users.
+    ///
+    /// During thread exit, once the thread-local context storage has been
+    /// destroyed, attaching the suppressed context becomes a no-op, so
+    /// [`Context::is_current_telemetry_suppressed`] remains `false`.
     ///
     /// # Examples
     ///
@@ -961,6 +980,33 @@ mod tests {
         fn drop(&mut self) {
             let _ = Context::current();
         }
+    }
+
+    #[test]
+    fn context_value_drop_during_tls_teardown_can_access_current_context() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct DropTracker(Arc<AtomicBool>);
+
+        impl Drop for DropTracker {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
+        let dropped = Arc::new(AtomicBool::new(false));
+        let tracker = DropTracker(Arc::clone(&dropped));
+        std::thread::spawn(move || {
+            let guard = Context::new()
+                .with_value(ReadCurrentContextOnDrop)
+                .with_value(tracker)
+                .attach();
+            // Keep the context on the stack until CURRENT_CONTEXT itself is destroyed.
+            std::mem::forget(guard);
+        })
+        .join()
+        .unwrap();
+        assert!(dropped.load(Ordering::Relaxed));
     }
 
     #[cfg(feature = "internal-logs")]
