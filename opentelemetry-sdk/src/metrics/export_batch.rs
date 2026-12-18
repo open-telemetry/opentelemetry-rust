@@ -73,7 +73,8 @@ pub(crate) fn split_into_batches(rm: &mut ResourceMetrics, max: usize) -> Vec<Re
 
     for scope_metrics in std::mem::take(&mut rm.scope_metrics) {
         let ScopeMetrics { scope, metrics } = scope_metrics;
-        // The scope is only cloned when it ends up in more than one batch.
+        // The scope is cloned once for every batch it appears in, because each
+        // batch needs its own copy of it.
         let mut scope_in_current = false;
 
         for metric in metrics {
