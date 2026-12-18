@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Added `ResourceMetrics::set_resource`, so a custom reader or exporter can
+  set the resource of a collection before the export, for example to export
+  with a resource other than the one the provider was built with.
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.

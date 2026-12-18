@@ -32,6 +32,14 @@ impl ResourceMetrics {
         &self.resource
     }
 
+    /// Replaces the [Resource] in [ResourceMetrics].
+    ///
+    /// A custom reader or exporter uses it to set the resource of a collection
+    /// before the export.
+    pub fn set_resource(&mut self, resource: Resource) {
+        self.resource = resource;
+    }
+
     /// Returns an iterator over the [ScopeMetrics] in [ResourceMetrics].
     pub fn scope_metrics(&self) -> impl Iterator<Item = &ScopeMetrics> {
         self.scope_metrics.iter()
@@ -613,10 +621,26 @@ impl<T> Exemplar<T> {
 #[cfg(test)]
 mod tests {
 
-    use super::{Exemplar, ExponentialHistogramDataPoint, HistogramDataPoint, SumDataPoint};
+    use super::{
+        Exemplar, ExponentialHistogramDataPoint, HistogramDataPoint, ResourceMetrics, SumDataPoint,
+    };
+
+    use crate::Resource;
 
     use opentelemetry::time::now;
     use opentelemetry::KeyValue;
+
+    #[test]
+    fn set_resource_replaces_the_resource() {
+        let mut rm = ResourceMetrics::default();
+        let resource = Resource::builder_empty()
+            .with_attribute(KeyValue::new("service.name", "replaced"))
+            .build();
+
+        rm.set_resource(resource.clone());
+
+        assert_eq!(rm.resource(), &resource);
+    }
 
     #[test]
     fn validate_cloning_data_points() {
