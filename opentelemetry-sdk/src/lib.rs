@@ -124,6 +124,7 @@
 //! | Variable | Description | Default |
 //! |---|---|---|
 //! | `OTEL_METRIC_EXPORT_INTERVAL` | Interval (in milliseconds) between metrics exports. | `60000` |
+//! | `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE` | Maximum number of data points handed to the exporter in one export. Must be positive. | no limit |
 //!
 //! ## Crate Feature Flags
 //!
