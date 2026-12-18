@@ -1,0 +1,18 @@
+[package]
+name = "tracing-composite-sampler"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.75.0"
+publish = false
+autobenches = false
+
+[[bin]]
+name = "tracing-composite-sampler"
+path = "src/main.rs"
+bench = false
+
+[dependencies]
+opentelemetry = { workspace = true }
+opentelemetry_sdk = { workspace = true, features = ["experimental_trace_consistent_sampling"] }
+opentelemetry-stdout = { workspace = true, features = ["trace"] }
