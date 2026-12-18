@@ -970,4 +970,68 @@ mod tests {
             "every batch must be attempted"
         );
     }
+
+    #[derive(Debug, Clone, Default)]
+    struct ExporterThatTimesOutOnFirst {
+        count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        sizes: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+    }
+
+    impl PushMetricExporter for ExporterThatTimesOutOnFirst {
+        async fn export(&self, metrics: &ResourceMetrics) -> OTelSdkResult {
+            if self
+                .count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                == 0
+            {
+                // Far longer than the reader's export timeout.
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                return Ok(());
+            }
+            self.sizes
+                .lock()
+                .unwrap()
+                .push(crate::metrics::export_batch::data_point_count(metrics));
+            Ok(())
+        }
+
+        fn force_flush(&self) -> OTelSdkResult {
+            Ok(())
+        }
+
+        fn shutdown_with_timeout(&self, _timeout: Duration) -> OTelSdkResult {
+            Ok(())
+        }
+
+        fn temporality(&self) -> Temporality {
+            Temporality::Cumulative
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[cfg(feature = "rt-tokio")]
+    async fn test_timed_out_batch_does_not_stop_the_remaining_batches() {
+        if crate::testing::run_in_subprocess() {
+            return;
+        }
+
+        let exporter = ExporterThatTimesOutOnFirst::default();
+        let count = exporter.count.clone();
+        let sizes = exporter.sizes.clone();
+        let reader = PeriodicReader::builder(exporter, runtime::Tokio)
+            .with_interval(Duration::from_secs(3600))
+            .with_timeout(Duration::from_millis(100))
+            .with_max_export_batch_size(2)
+            .build();
+        let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
+        record_series(&meter_provider, 5);
+
+        let result = meter_provider.force_flush();
+        assert!(
+            format!("{result:?}").contains("Timeout"),
+            "the timeout of the first batch is reported, got {result:?}"
+        );
+        assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 3);
+        assert_eq!(*sizes.lock().unwrap(), vec![2, 1]);
+    }
 }

@@ -96,7 +96,9 @@ where
     ///
     /// Use this with backends that cap the number of data points per request.
     /// Every batch of a collection is attempted, even if an earlier one failed.
-    /// The first error is returned once all batches have been tried.
+    /// The failures are logged, and the collection counts as failed if any
+    /// batch failed. The caller of `force_flush` or `shutdown` only gets a
+    /// generic error in that case, not the exporter's own error.
     ///
     /// Like the rest of this reader, no export timeout is applied to the
     /// exporter, so each batch is expected to enforce its own.

@@ -234,6 +234,15 @@ fn split_metric_data<T>(data: MetricData<T>, first: usize, max: usize) -> Vec<Me
 /// Splits `points` into consecutive pieces, the first holding at most `first`
 /// items and the rest at most `max`.
 fn chunk<P>(points: Vec<P>, first: usize, max: usize) -> Vec<Vec<P>> {
+    // Data points that already fit are moved as they are, without copying them
+    // into a new allocation.
+    if points.len() <= first {
+        return if points.is_empty() {
+            Vec::new()
+        } else {
+            vec![points]
+        };
+    }
     let mut chunks = Vec::with_capacity(1 + points.len().saturating_sub(first) / max + 1);
     let mut iter = points.into_iter();
     let mut size = first;
@@ -589,6 +598,39 @@ mod tests {
         let mut rm = resource_metrics(vec![scope("a", vec![sum_metric("s", 6)])]);
         let batches = split_into_batches(&mut rm, 3);
         assert_eq!(sizes(&batches), vec![3, 3]);
+    }
+
+    #[test]
+    fn metric_that_fits_is_moved_without_reallocating_its_points() {
+        fn points_ptr(m: &Metric) -> *const SumDataPoint<u64> {
+            let AggregatedMetrics::U64(MetricData::Sum(s)) = &m.data else {
+                panic!("expected a u64 sum");
+            };
+            s.data_points.as_ptr()
+        }
+
+        let small = sum_metric("small", 2);
+        let big = sum_metric("big", 5);
+        let small_ptr = points_ptr(&small);
+        let big_ptr = points_ptr(&big);
+        let mut rm = resource_metrics(vec![scope("s", vec![small, big])]);
+
+        // Batches of 3: "small" fits in the first one, "big" has to be split.
+        let batches = split_into_batches(&mut rm, 3);
+        let first = &batches[0].scope_metrics[0].metrics;
+        assert_eq!(first[0].name, "small");
+        assert_eq!(points_ptr(&first[0]), small_ptr);
+
+        // A metric that fits exactly in an otherwise empty batch is moved too.
+        let exact = sum_metric("exact", 3);
+        let exact_ptr = points_ptr(&exact);
+        let mut rm = resource_metrics(vec![scope("s", vec![exact])]);
+        let batches = split_into_batches(&mut rm, 3);
+        assert_eq!(
+            points_ptr(&batches[0].scope_metrics[0].metrics[0]),
+            exact_ptr
+        );
+        let _ = big_ptr;
     }
 
     #[test]
