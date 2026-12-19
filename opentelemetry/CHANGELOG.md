@@ -4,7 +4,7 @@
 
 - Added experimental span type support behind the `experimental_trace_span_type`
   feature `SpanBuilder::span_type` and `SpanBuilder::with_span_type`.
-  ([#XXXX](https://github.com/open-telemetry/opentelemetry-rust/pull/XXXX))
+  ([#3925](https://github.com/open-telemetry/opentelemetry-rust/pull/3925))
 
 - Added `TraceFlags::RANDOM`, `TraceFlags::is_random`, `TraceFlags::with_random`, and
   `SpanContext::is_random` for the W3C Trace Context Level 2 `random-trace-id` flag
