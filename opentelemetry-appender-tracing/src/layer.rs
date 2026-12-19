@@ -465,6 +465,35 @@ where
     }
 }
 
+/// Returns `true` if `metadata.name()` matches the default name synthesized by
+/// `tracing` macros when no explicit `name:` is given: `"event <file>:<line>"`.
+fn is_synthesized_event_name(metadata: &tracing::Metadata<'_>) -> bool {
+    let Some(rest) = metadata.name().strip_prefix("event ") else {
+        return false;
+    };
+    let (Some(file), Some(line)) = (metadata.file(), metadata.line()) else {
+        return false;
+    };
+    let Some(rest) = rest.strip_prefix(file) else {
+        return false;
+    };
+    let Some(line_str) = rest.strip_prefix(':') else {
+        return false;
+    };
+    let mut buf = [0u8; 10]; // u32::MAX is 10 decimal digits
+    let mut n = line;
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    line_str.as_bytes() == &buf[i..]
+}
+
 impl<S, P, L> Layer<S> for OpenTelemetryTracingBridge<P, L>
 where
     S: tracing::Subscriber + for<'a> LookupSpan<'a>,
@@ -487,8 +516,12 @@ where
 
         let severity = severity_of_level(metadata.level());
         let target = metadata.target();
-        let name = metadata.name();
-        if !self.logger.event_enabled(severity, target, Some(name)) {
+        let event_name = if is_synthesized_event_name(metadata) {
+            None
+        } else {
+            Some(metadata.name())
+        };
+        if !self.logger.event_enabled(severity, target, event_name) {
             // TODO: See if we need internal logs or track the count.
             return;
         }
@@ -499,7 +532,9 @@ where
         log_record.set_target(target.to_string());
         #[cfg(not(feature = "experimental_metadata_attributes"))]
         log_record.set_target(target);
-        log_record.set_event_name(name);
+        if let Some(event_name) = event_name {
+            log_record.set_event_name(event_name);
+        }
         log_record.set_severity_number(severity);
         log_record.set_severity_text(metadata.level().as_str());
 
@@ -819,15 +854,18 @@ mod tests {
             log.record.target().expect("target is expected").to_string(),
             "opentelemetry_appender_tracing::layer::tests"
         );
-        // Validate event name - tracing defaults to event followed source & line number
-        // Assert is doing "contains" check to avoid tests failing when line number changes.
-        // and also account for the fact that the module path is different on different platforms.
-        // Ex.: The path will be different on a Windows and Linux machine.
-        assert!(log
-            .record
-            .event_name()
-            .expect("event_name is expected")
-            .contains("event opentelemetry-appender-tracing"),);
+        // Validate event name - synthesized `event <file>:<line>` names are not exported as EventName
+        assert_eq!(log.record.event_name(), None);
+
+        // Explicit names starting with "event " are still preserved
+        exporter.reset();
+        error!(name: "event custom", "message");
+        assert!(logger_provider.force_flush().is_ok());
+        let exported_logs = exporter
+            .get_emitted_logs()
+            .expect("Logs are expected to be exported.");
+        assert_eq!(exported_logs.len(), 1);
+        assert_eq!(exported_logs[0].record.event_name(), Some("event custom"));
     }
 
     #[test]
@@ -1165,12 +1203,12 @@ mod tests {
     #[derive(Debug)]
     struct LogProcessorWithIsEnabled {
         severity_level: Severity,
-        name: String,
+        name: Option<String>,
         target: String,
     }
 
     impl LogProcessorWithIsEnabled {
-        fn new(severity_level: Severity, name: String, target: String) -> Self {
+        fn new(severity_level: Severity, name: Option<String>, target: String) -> Self {
             LogProcessorWithIsEnabled {
                 severity_level,
                 name,
@@ -1188,10 +1226,7 @@ mod tests {
             // assert that passed in arguments are same as the ones set in the test.
             assert_eq!(self.severity_level, level);
             assert_eq!(self.target, target);
-            assert_eq!(
-                self.name,
-                name.expect("name is expected from tracing appender")
-            );
+            assert_eq!(self.name.as_deref(), name);
             true
         }
 
@@ -1210,7 +1245,7 @@ mod tests {
         let logger_provider = SdkLoggerProvider::builder()
             .with_log_processor(LogProcessorWithIsEnabled::new(
                 Severity::Error,
-                "my-event-name".to_string(),
+                Some("my-event-name".to_string()),
                 "my-system".to_string(),
             ))
             .build();
@@ -1224,6 +1259,22 @@ mod tests {
         // Name, Target and Severity are expected to be passed to the IsEnabled check
         // The validation is done in the LogProcessorWithIsEnabled struct.
         error!(name: "my-event-name", target: "my-system", event_id = 20, user_name = "otel", user_email = "otel@opentelemetry.io");
+    }
+
+    #[test]
+    fn is_enabled_without_explicit_name() {
+        let logger_provider = SdkLoggerProvider::builder()
+            .with_log_processor(LogProcessorWithIsEnabled::new(
+                Severity::Error,
+                None,
+                "my-system".to_string(),
+            ))
+            .build();
+
+        let subscriber = create_tracing_subscriber(&logger_provider);
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        error!(target: "my-system", "plain log without explicit name");
     }
 
     #[test]
