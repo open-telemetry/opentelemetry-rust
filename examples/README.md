@@ -66,3 +66,11 @@ Uses: `opentelemetry`, `opentelemetry-http`, `opentelemetry-stdout`.
 
 Same idea as `tracing-grpc`, but propagating trace context over HTTP headers
 instead of gRPC metadata.
+
+### tracing-composite-sampler
+
+Uses: `opentelemetry`, `opentelemetry-stdout`.
+
+Shows how to configure a rule-based `CompositeSampler` from composable samplers
+(probability, parent threshold, annotating) and predicates, and how the
+consistent-probability threshold propagates in the `tracestate`.

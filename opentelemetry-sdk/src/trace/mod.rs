@@ -36,9 +36,16 @@ pub use in_memory_exporter::{InMemorySpanExporter, InMemorySpanExporterBuilder};
 pub use id_generator::{IdGenerator, RandomIdGenerator};
 pub use links::SpanLinks;
 pub use provider::{SdkTracerProvider, TracerProviderBuilder};
-#[cfg(feature = "experimental_trace_probability_sampler")]
-#[cfg_attr(docsrs, doc(cfg(feature = "experimental_trace_probability_sampler")))]
-pub use sampler::ProbabilitySampler;
+#[cfg(feature = "experimental_trace_consistent_sampling")]
+#[cfg_attr(docsrs, doc(cfg(feature = "experimental_trace_consistent_sampling")))]
+pub use sampler::{
+    predicate_fn, AllPredicate, AlwaysMatchPredicate, AnyPredicate, AttributeEqualsPredicate,
+    AttributeValuesPredicate, CloneSamplingPredicate, CloneShouldSampleComposable,
+    ComposableSampler, CompositeSampler, FnPredicate, NotPredicate, ParentKind, ParentPredicate,
+    ProbabilitySampler, Randomness, SamplingIntent, SamplingParameters, SamplingPredicate,
+    SamplingRule, ShouldSampleComposable, SpanKindPredicate, SpanNamePredicate, Threshold,
+    TraceStateProvider,
+};
 pub use sampler::{ParentBasedSampler, Sampler, SamplingDecision, SamplingResult, ShouldSample};
 pub use span::{FinishedSpan, Span};
 pub use span_limit::SpanLimits;
