@@ -7,7 +7,7 @@
   struct literal (including `..Default::default()`) outside this crate; its
   fields stay public and can still be assigned. Use `SpanBuilder::from_name`,
   `Tracer::span_builder` or `SpanBuilder::default()` with the `with_*` methods:
-  ([#XXXX](https://github.com/open-telemetry/opentelemetry-rust/pull/XXXX))
+  ([#3924](https://github.com/open-telemetry/opentelemetry-rust/pull/3924))
 
   ```diff
   - let builder = SpanBuilder {
