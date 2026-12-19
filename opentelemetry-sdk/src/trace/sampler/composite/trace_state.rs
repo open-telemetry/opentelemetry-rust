@@ -9,7 +9,7 @@ use std::fmt;
 pub(crate) const OTEL_TRACE_STATE_KEY: &str = "ot";
 
 /// The maximum length of a W3C TraceState list-member value.
-pub(crate) const MAX_VALUE_LEN: usize = 256;
+const MAX_VALUE_LEN: usize = 256;
 
 /// The parsed contents of an `ot` TraceState value.
 ///
@@ -24,43 +24,24 @@ pub(crate) const MAX_VALUE_LEN: usize = 256;
 ///   keys keep only the first well-formed occurrence. Empty fields are dropped.
 #[derive(Debug, Default)]
 pub(crate) struct OtelTraceState<'a> {
-    original: Option<&'a str>,
+    original: &'a str,
     threshold: Option<Threshold>,
     randomness: Option<Randomness>,
-    /// The validated `rv` value, re-emitted verbatim when serializing.
-    rv_value: Option<&'a str>,
 }
 
 impl<'a> OtelTraceState<'a> {
-    /// Parses the value of the `ot` TraceState entry, if any.
-    ///
-    /// Only `th` and `rv` are extracted here, the remaining sub-keys are filtered lazily when
-    /// serializing.
-    pub(crate) fn parse(value: Option<&'a str>) -> Self {
-        let Some(original) = value else {
-            return Self::default();
+    /// Parses the value of the `ot` TraceState entry. An absent entry is parsed as `""`.
+    pub(crate) fn parse(value: &'a str) -> Self {
+        let first = |prefix: &str| {
+            value
+                .split(';')
+                .find_map(|field| field.strip_prefix(prefix))
         };
-        let mut parsed = OtelTraceState {
-            original: Some(original),
-            ..Self::default()
-        };
-        let mut seen_th = false;
-        let mut seen_rv = false;
-        for field in original.split(';') {
-            if let Some(th) = field.strip_prefix("th:") {
-                if !seen_th {
-                    seen_th = true;
-                    parsed.threshold = Threshold::from_th_value(th);
-                }
-            } else if let Some(rv) = field.strip_prefix("rv:") {
-                if !seen_rv {
-                    seen_rv = true;
-                    parsed.randomness = Randomness::from_rv_value(rv);
-                    parsed.rv_value = parsed.randomness.map(|_| rv);
-                }
-            }
+        OtelTraceState {
+            original: value,
+            threshold: first("th:").and_then(Threshold::from_th_value),
+            randomness: first("rv:").and_then(Randomness::from_rv_value),
         }
-        parsed
     }
 
     /// The threshold carried by the `th` sub-key, if present and well formed.
@@ -73,29 +54,20 @@ impl<'a> OtelTraceState<'a> {
         self.randomness
     }
 
-    /// Serializes the `ot` value with the given threshold, in `th;rv;rest` order. `None` omits
-    /// `th`. The result is empty if there is nothing to encode.
-    pub(crate) fn serialize(&self, threshold: Option<Threshold>) -> String {
-        let capacity = self.original.map_or(0, str::len) + threshold.map_or(0, |_| 18);
-        let mut out = String::with_capacity(capacity);
-        let _ = self.write_to(threshold, &mut out);
-        out
+    /// Encodes the `ot` value with the given threshold, in `th;rv;rest` order. `None` omits `th`.
+    /// The value is empty if there is nothing to encode.
+    ///
+    /// Returns `None` if the value would exceed the TraceState value length limit. Without `th`
+    /// the value is never longer than the parsed one, so `encode(None)` only fails if the parsed
+    /// value was already over the limit.
+    pub(crate) fn encode(&self, threshold: Option<Threshold>) -> Option<OtValue> {
+        let mut value = OtValue::default();
+        self.write_to(threshold, &mut value)
+            .is_ok()
+            .then_some(value)
     }
 
-    /// Returns `true` if [`serialize`](Self::serialize) would produce exactly `expected`, without
-    /// allocating. An absent entry (`None`) matches an empty serialization.
-    pub(crate) fn serializes_to(
-        &self,
-        expected: Option<&str>,
-        threshold: Option<Threshold>,
-    ) -> bool {
-        let mut matcher = Matcher::new(expected.unwrap_or_default());
-        let _ = self.write_to(threshold, &mut matcher);
-        matcher.matched()
-    }
-
-    /// Writes the serialized value to `out`. Every writer used here is infallible, so callers
-    /// ignore the result.
+    /// Writes the encoded value to `out`, failing if `out` runs out of space.
     fn write_to(&self, threshold: Option<Threshold>, out: &mut impl fmt::Write) -> fmt::Result {
         let mut separator = "";
         if let Some(th) = threshold {
@@ -103,13 +75,13 @@ impl<'a> OtelTraceState<'a> {
             out.write_str(th.encode(&mut [0; 14]))?;
             separator = ";";
         }
-        if let Some(rv) = self.rv_value {
+        if let Some(rv) = self.randomness {
             out.write_str(separator)?;
             out.write_str("rv:")?;
-            out.write_str(rv)?;
+            out.write_str(rv.encode(&mut [0; 14]))?;
             separator = ";";
         }
-        for field in rest_fields(self.original.unwrap_or_default()) {
+        for field in rest_fields(self.original) {
             out.write_str(separator)?;
             out.write_str(field.as_ref())?;
             separator = ";";
@@ -120,50 +92,45 @@ impl<'a> OtelTraceState<'a> {
 
 /// The well-formed sub-keys of `original` other than `th` and `rv`, keeping the first occurrence
 /// of each key.
-fn rest_fields(original: &str) -> impl Iterator<Item = SubField<'_>> {
-    let fields = move || {
-        original
-            .split(';')
-            .filter_map(|field| SubField::try_from(field).ok())
-    };
+fn rest_fields(original: &str) -> impl Iterator<Item = OtSubfield<'_>> {
+    let fields = move || original.split(';').filter_map(OtSubfield::parse);
     fields().enumerate().filter_map(move |(index, field)| {
-        let duplicate = fields()
-            .take(index)
-            .any(|earlier| earlier.key() == field.key());
+        let duplicate = fields().take(index).any(|earlier| earlier.key == field.key);
         (!duplicate).then_some(field)
     })
 }
 
-/// Compares written fragments against an expected string. Writing never fails: a mismatch is
-/// recorded and reported by [`matched`](Matcher::matched).
-struct Matcher<'a> {
-    /// The part of the expected string not yet matched.
-    remaining: &'a str,
-    mismatched: bool,
+/// An encoded `ot` value, built on the stack so that comparing it with the current value does not
+/// allocate. Writing more than [`MAX_VALUE_LEN`] bytes fails.
+pub(crate) struct OtValue {
+    bytes: [u8; MAX_VALUE_LEN],
+    len: usize,
 }
 
-impl<'a> Matcher<'a> {
-    fn new(expected: &'a str) -> Self {
-        Matcher {
-            remaining: expected,
-            mismatched: false,
+impl OtValue {
+    pub(crate) fn as_str(&self) -> &str {
+        // Only whole `&str` fragments are written, so the bytes are always valid UTF-8.
+        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
+    }
+}
+
+impl Default for OtValue {
+    fn default() -> Self {
+        OtValue {
+            bytes: [0; MAX_VALUE_LEN],
+            len: 0,
         }
     }
-
-    /// Returns `true` if everything written so far equals the whole expected string.
-    fn matched(&self) -> bool {
-        !self.mismatched && self.remaining.is_empty()
-    }
 }
 
-impl fmt::Write for Matcher<'_> {
+impl fmt::Write for OtValue {
     fn write_str(&mut self, fragment: &str) -> fmt::Result {
-        if !self.mismatched {
-            match self.remaining.strip_prefix(fragment) {
-                Some(rest) => self.remaining = rest,
-                None => self.mismatched = true,
-            }
-        }
+        let end = self.len + fragment.len();
+        self.bytes
+            .get_mut(self.len..end)
+            .ok_or(fmt::Error)?
+            .copy_from_slice(fragment.as_bytes());
+        self.len = end;
         Ok(())
     }
 }
@@ -173,27 +140,17 @@ impl fmt::Write for Matcher<'_> {
 ///
 /// W3C TraceState values permit a wider character set than OpenTelemetry sub-fields allow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SubField<'a> {
+struct OtSubfield<'a> {
+    /// The whole sub-field, `key:value`.
     field: &'a str,
-    key_len: usize,
-}
-
-impl<'a> SubField<'a> {
     /// The sub-field's key, the part before the first `:`.
-    fn key(&self) -> &'a str {
-        &self.field[..self.key_len]
-    }
+    key: &'a str,
 }
 
-/// A sub-field that is malformed, or is the reserved `th` or `rv`.
-#[derive(Debug)]
-struct InvalidSubField;
-
-impl<'a> TryFrom<&'a str> for SubField<'a> {
-    type Error = InvalidSubField;
-
-    fn try_from(field: &'a str) -> Result<Self, Self::Error> {
-        let (key, value) = field.split_once(':').ok_or(InvalidSubField)?;
+impl<'a> OtSubfield<'a> {
+    /// Parses `field`. Returns `None` if it is malformed or is the reserved `th` or `rv`.
+    fn parse(field: &'a str) -> Option<Self> {
+        let (key, value) = field.split_once(':')?;
         let key_ok = key != "th"
             && key != "rv"
             && key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
@@ -203,18 +160,11 @@ impl<'a> TryFrom<&'a str> for SubField<'a> {
         let value_ok = value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-        if key_ok && value_ok {
-            Ok(SubField {
-                field,
-                key_len: key.len(),
-            })
-        } else {
-            Err(InvalidSubField)
-        }
+        (key_ok && value_ok).then_some(OtSubfield { field, key })
     }
 }
 
-impl AsRef<str> for SubField<'_> {
+impl AsRef<str> for OtSubfield<'_> {
     fn as_ref(&self) -> &str {
         self.field
     }
@@ -223,6 +173,13 @@ impl AsRef<str> for SubField<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn encoded(ot: &OtelTraceState<'_>, threshold: Option<Threshold>) -> String {
+        ot.encode(threshold)
+            .expect("value fits the length limit")
+            .as_str()
+            .to_owned()
+    }
 
     #[test]
     fn parse_reads_threshold_and_randomness() {
@@ -249,7 +206,7 @@ mod tests {
             ("", None, None),
         ];
         for (input, th, rv) in cases {
-            let ot = OtelTraceState::parse(Some(input));
+            let ot = OtelTraceState::parse(input);
             assert_eq!(
                 ot.threshold().map(|t| t.to_string()).as_deref(),
                 th,
@@ -264,11 +221,12 @@ mod tests {
     }
 
     #[test]
-    fn serialize_normalizes_and_orders_th_rv_rest() {
+    fn encode_normalizes_and_orders_th_rv_rest() {
         let th8 = Threshold::from_th_value("8");
         let cases = [
             ("empty adds th", "", th8, "th:8"),
             ("empty without th", "", None, ""),
+            ("malformed th only", "th:bad", None, ""),
             (
                 "erases every threshold",
                 "th:0;rv:0123456789abcd;th:f;foo:bar",
@@ -333,18 +291,13 @@ mod tests {
             ),
         ];
         for (name, input, threshold, want) in cases {
-            let ot = OtelTraceState::parse(Some(input));
-            assert_eq!(ot.serialize(threshold), want, "case: {name}");
-            assert_eq!(
-                ot.serializes_to(Some(input), threshold),
-                input == want,
-                "case: {name}"
-            );
+            let ot = OtelTraceState::parse(input);
+            assert_eq!(encoded(&ot, threshold), want, "case: {name}");
         }
     }
 
     #[test]
-    fn serializes_to_detects_canonical_values() {
+    fn canonical_values_encode_unchanged() {
         let th8 = Threshold::from_th_value("8");
         for (input, threshold, want) in [
             ("th:8;rv:0123456789abcd;foo:bar", th8, true),
@@ -359,9 +312,9 @@ mod tests {
             ("foo:bar", th8, false),
             ("th:8;foo", th8, false),
         ] {
-            let ot = OtelTraceState::parse(Some(input));
+            let ot = OtelTraceState::parse(input);
             assert_eq!(
-                ot.serializes_to(Some(input), threshold),
+                encoded(&ot, threshold) == input,
                 want,
                 "{input} with {threshold:?}"
             );
@@ -369,47 +322,40 @@ mod tests {
     }
 
     #[test]
-    fn serializes_to_compares_against_another_value() {
-        let th8 = Threshold::from_th_value("8");
-        let ot = OtelTraceState::parse(Some("th:0;foo:bar"));
-        for (expected, threshold, want) in [
-            (Some("th:8;foo:bar"), th8, true),
-            (Some("th:0;foo:bar"), th8, false),
-            (Some("foo:bar"), None, true),
-            (None, None, false),
-            (Some(""), None, false),
-        ] {
-            assert_eq!(
-                ot.serializes_to(expected, threshold),
-                want,
-                "{expected:?} with {threshold:?}"
-            );
-        }
-        let empty = OtelTraceState::parse(Some("th:bad"));
-        assert!(empty.serializes_to(None, None), "nothing to encode");
-        assert!(empty.serializes_to(Some(""), None));
-    }
-
-    #[test]
-    fn absent_entry_parses_empty() {
-        let ot = OtelTraceState::parse(None);
-        assert!(ot.serializes_to(None, None));
-        assert!(!ot.serializes_to(None, Some(Threshold::ALWAYS_SAMPLE)));
+    fn empty_entry_parses_empty() {
+        let ot = OtelTraceState::parse("");
         assert_eq!(ot.threshold(), None);
         assert_eq!(ot.randomness(), None);
-        assert_eq!(ot.serialize(None), "");
-        assert_eq!(ot.serialize(Some(Threshold::ALWAYS_SAMPLE)), "th:0");
+        assert_eq!(encoded(&ot, None), "");
+        assert_eq!(encoded(&ot, Some(Threshold::ALWAYS_SAMPLE)), "th:0");
     }
 
     #[test]
-    fn sub_field_try_from() {
+    fn encode_fails_past_the_length_limit() {
+        let th8 = Threshold::from_th_value("8");
+
+        let fits = format!(
+            "custom:{}",
+            "a".repeat(MAX_VALUE_LEN - "th:8;custom:".len())
+        );
+        let ot = OtelTraceState::parse(&fits);
+        assert_eq!(encoded(&ot, th8), format!("th:8;{fits}"));
+
+        let full = format!("custom:{}", "a".repeat(MAX_VALUE_LEN - "custom:".len()));
+        let ot = OtelTraceState::parse(&full);
+        assert!(ot.encode(th8).is_none(), "adding th overflows");
+        assert_eq!(encoded(&ot, None), full, "without th it still fits");
+    }
+
+    #[test]
+    fn ot_subfield_parse() {
         for (input, key) in [
             ("foo:bar", "foo"),
             ("a1:", "a1"),
             ("newkey:ABC_-.", "newkey"),
         ] {
-            let field = SubField::try_from(input).unwrap();
-            assert_eq!(field.key(), key, "{input}");
+            let field = OtSubfield::parse(input).unwrap();
+            assert_eq!(field.key, key, "{input}");
             assert_eq!(field.as_ref(), input, "{input}");
         }
         for input in [
@@ -423,7 +369,7 @@ mod tests {
             "foo:bad*val",
             "foo:a:b",
         ] {
-            assert!(SubField::try_from(input).is_err(), "{input}");
+            assert!(OtSubfield::parse(input).is_none(), "{input}");
         }
     }
 }

@@ -178,7 +178,7 @@ impl Randomness {
 
 impl Randomness {
     /// Encodes the randomness as an `rv` sub-key value into `buf`.
-    fn encode(self, buf: &mut [u8; HEX_DIGITS as usize]) -> &str {
+    pub(crate) fn encode(self, buf: &mut [u8; HEX_DIGITS as usize]) -> &str {
         encode_hex(self.0, buf, HEX_DIGITS as usize)
     }
 }
