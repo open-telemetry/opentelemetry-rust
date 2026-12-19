@@ -1,4 +1,4 @@
-#![cfg(feature = "experimental_trace_probability_sampler")]
+#![cfg(feature = "experimental_trace_consistent_sampling")]
 
 use opentelemetry::{
     trace::{
@@ -96,10 +96,12 @@ fn parent_based_overrides_propagate_probability_sampler_tracestate() {
                     span.span_context().trace_state().get("vendor"),
                     Some("value")
                 );
+                // A dropped span's threshold is erased: the parent's `th` does not
+                // describe this decision.
                 let expected = if sampled {
                     format!("th:8;rv:{rv};foo:bar")
                 } else {
-                    ot
+                    format!("rv:{rv};foo:bar")
                 };
                 assert_eq!(
                     span.span_context().trace_state().get("ot"),
