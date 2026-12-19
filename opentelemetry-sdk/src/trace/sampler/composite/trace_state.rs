@@ -23,13 +23,13 @@ const MAX_VALUE_LEN: usize = 256;
 /// - Other sub-keys are kept in order if well formed (`[a-z][a-z0-9]*:[A-Za-z0-9._-]*`), duplicate
 ///   keys keep only the first well-formed occurrence. Empty fields are dropped.
 #[derive(Debug, Default)]
-pub(crate) struct OtelTraceState<'a> {
+pub(crate) struct OtTraceState<'a> {
     original: &'a str,
     threshold: Option<Threshold>,
     randomness: Option<Randomness>,
 }
 
-impl<'a> OtelTraceState<'a> {
+impl<'a> OtTraceState<'a> {
     /// Parses the value of the `ot` TraceState entry. An absent entry is parsed as `""`.
     pub(crate) fn parse(value: &'a str) -> Self {
         let first = |prefix: &str| {
@@ -37,7 +37,7 @@ impl<'a> OtelTraceState<'a> {
                 .split(';')
                 .find_map(|field| field.strip_prefix(prefix))
         };
-        OtelTraceState {
+        OtTraceState {
             original: value,
             threshold: first("th:").and_then(Threshold::from_th_value),
             randomness: first("rv:").and_then(Randomness::from_rv_value),
@@ -174,7 +174,7 @@ impl AsRef<str> for OtSubfield<'_> {
 mod tests {
     use super::*;
 
-    fn encoded(ot: &OtelTraceState<'_>, threshold: Option<Threshold>) -> String {
+    fn encoded(ot: &OtTraceState<'_>, threshold: Option<Threshold>) -> String {
         ot.encode(threshold)
             .expect("value fits the length limit")
             .as_str()
@@ -206,7 +206,7 @@ mod tests {
             ("", None, None),
         ];
         for (input, th, rv) in cases {
-            let ot = OtelTraceState::parse(input);
+            let ot = OtTraceState::parse(input);
             assert_eq!(
                 ot.threshold().map(|t| t.to_string()).as_deref(),
                 th,
@@ -291,7 +291,7 @@ mod tests {
             ),
         ];
         for (name, input, threshold, want) in cases {
-            let ot = OtelTraceState::parse(input);
+            let ot = OtTraceState::parse(input);
             assert_eq!(encoded(&ot, threshold), want, "case: {name}");
         }
     }
@@ -312,7 +312,7 @@ mod tests {
             ("foo:bar", th8, false),
             ("th:8;foo", th8, false),
         ] {
-            let ot = OtelTraceState::parse(input);
+            let ot = OtTraceState::parse(input);
             assert_eq!(
                 encoded(&ot, threshold) == input,
                 want,
@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn empty_entry_parses_empty() {
-        let ot = OtelTraceState::parse("");
+        let ot = OtTraceState::parse("");
         assert_eq!(ot.threshold(), None);
         assert_eq!(ot.randomness(), None);
         assert_eq!(encoded(&ot, None), "");
@@ -338,11 +338,11 @@ mod tests {
             "custom:{}",
             "a".repeat(MAX_VALUE_LEN - "th:8;custom:".len())
         );
-        let ot = OtelTraceState::parse(&fits);
+        let ot = OtTraceState::parse(&fits);
         assert_eq!(encoded(&ot, th8), format!("th:8;{fits}"));
 
         let full = format!("custom:{}", "a".repeat(MAX_VALUE_LEN - "custom:".len()));
-        let ot = OtelTraceState::parse(&full);
+        let ot = OtTraceState::parse(&full);
         assert!(ot.encode(th8).is_none(), "adding th overflows");
         assert_eq!(encoded(&ot, None), full, "without th it still fits");
     }
