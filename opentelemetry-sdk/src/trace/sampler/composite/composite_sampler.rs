@@ -1,5 +1,5 @@
 use super::threshold::Randomness;
-use super::trace_state::{OtelTraceState, MAX_VALUE_LEN, OTEL_TRACE_STATE_KEY};
+use super::trace_state::{OtelTraceState, OTEL_TRACE_STATE_KEY};
 use super::{
     ComposableSampler, SamplingIntent, SamplingParameters, ShouldSampleComposable, Threshold,
 };
@@ -55,49 +55,39 @@ impl CompositeSampler {
         }
     }
 
-    /// Serializes the outgoing `ot` value. If adding `th` would exceed the TraceState value length
-    /// limit, `th` is left out (the parent's threshold no longer describes this decision).
-    fn encode_ot(&self, ot: &OtelTraceState<'_>, threshold: Option<Threshold>) -> String {
-        let value = ot.serialize(threshold);
-        if value.len() <= MAX_VALUE_LEN {
-            return value;
-        }
-        if should_warn(&self.warn_overflow) {
-            otel_warn!(
-                name: "CompositeSampler.TraceStateOverflow",
-                message = "The sampling threshold could not be propagated because the updated 'ot' TraceState value exceeds the value length limit. Any previous threshold has been removed. Shorten the 'ot' value to allow the sampling threshold to be propagated."
-            );
-        }
-        ot.serialize(None)
-    }
-}
-
-impl CompositeSampler {
-    /// Returns `base` with its `ot` entry replaced by the serialized `ot` state.
+    /// Returns `base` with its `ot` entry replaced by the encoded `ot` state.
     ///
-    /// When `base` already holds that exact `ot` value, it is returned unchanged: reinserting
-    /// would move `ot` to the front and reorder members that were not modified.
+    /// If adding `th` would exceed the TraceState value length limit, `th` is left out (the
+    /// parent's threshold no longer describes this decision). When `base` already holds the
+    /// resulting `ot` value, it is returned unchanged: reinserting would move `ot` to the front and
+    /// reorder members that were not modified.
     fn with_ot(
         &self,
         base: Cow<'_, TraceState>,
         ot: &OtelTraceState<'_>,
         threshold: Option<Threshold>,
     ) -> TraceState {
-        let current = base.get(OTEL_TRACE_STATE_KEY);
-        // Fast path: compare without allocating the new value.
-        if ot.serializes_to(current, threshold) {
-            return base.into_owned();
-        }
-        let value = self.encode_ot(ot, threshold);
-        if value.is_empty() {
-            if current.is_none() {
-                return base.into_owned();
-            }
-            base.delete(OTEL_TRACE_STATE_KEY)
-        } else if current == Some(value.as_str()) {
-            // `th` was left out because it would overflow the value, and the result is what
-            // `base` already has.
+        let value = ot
+            .encode(threshold)
+            .or_else(|| {
+                if should_warn(&self.warn_overflow) {
+                    otel_warn!(
+                        name: "CompositeSampler.TraceStateOverflow",
+                        message = "The sampling threshold could not be propagated because the updated 'ot' TraceState value exceeds the value length limit. Any previous threshold has been removed. Shorten the 'ot' value to allow the sampling threshold to be propagated."
+                    );
+                }
+                ot.encode(None)
+            })
+            // Without `th` the value is never longer than the parent's, which is within the limit,
+            // so this cannot fail. Fall back to removing the entry rather than propagating a stale
+            // one.
+            .unwrap_or_default();
+        let value = value.as_str();
+        // TraceState values are never empty, so an absent entry matches an empty value.
+        if value == base.get(OTEL_TRACE_STATE_KEY).unwrap_or_default() {
             base.into_owned()
+        } else if value.is_empty() {
+            base.delete(OTEL_TRACE_STATE_KEY)
         } else {
             // The value only contains validated sub-fields within the length limit, so this
             // cannot fail, fall back to removing the entry rather than propagating a stale one.
@@ -140,7 +130,11 @@ impl ShouldSample for CompositeSampler {
             .filter(|sc| !sc.is_valid() || sc.trace_id() == trace_id);
         let empty = TraceState::NONE;
         let parent_trace_state = span_context.map_or(&empty, |sc| sc.trace_state());
-        let ot = OtelTraceState::parse(parent_trace_state.get(OTEL_TRACE_STATE_KEY));
+        let ot = OtelTraceState::parse(
+            parent_trace_state
+                .get(OTEL_TRACE_STATE_KEY)
+                .unwrap_or_default(),
+        );
 
         let randomness = ot
             .randomness()
@@ -169,27 +163,24 @@ impl ShouldSample for CompositeSampler {
             trace_state_provider,
         } = self.delegate.sampling_intent(&params);
 
-        let (sampled, reliable_threshold) = match threshold {
-            None => (false, None),
-            Some(th) if adjusted_count_reliable => {
-                if th != Threshold::ALWAYS_SAMPLE
-                    && ot.randomness().is_none()
-                    && parent_span_context.is_some_and(|sc| !sc.is_random())
-                    && should_warn(&self.warn_non_random)
-                {
-                    otel_warn!(
-                        name: "CompositeSampler.PresumingRandomTraceId",
-                        message = "The CompositeSampler is presuming TraceIDs are random and expects the Trace random flag to be set in confirmation. Please upgrade your caller(s) to use W3C Trace Context Level 2."
-                    );
-                }
-                let sampled = th.should_sample(randomness);
-                (sampled, sampled.then_some(th))
-            }
-            Some(th) => (
-                th == Threshold::ALWAYS_SAMPLE || th.should_sample(Randomness::random()),
-                None,
-            ),
+        if adjusted_count_reliable
+            && threshold.is_some_and(|th| th != Threshold::ALWAYS_SAMPLE)
+            && ot.randomness().is_none()
+            && parent_span_context.is_some_and(|sc| !sc.is_random())
+            && should_warn(&self.warn_non_random)
+        {
+            otel_warn!(
+                name: "CompositeSampler.PresumingRandomTraceId",
+                message = "The CompositeSampler is presuming TraceIDs are random and expects the Trace random flag to be set in confirmation. Please upgrade your caller(s) to use W3C Trace Context Level 2."
+            );
+        }
+        let sampled = match threshold {
+            None => false,
+            Some(th) if adjusted_count_reliable => th.should_sample(randomness),
+            Some(th) => th == Threshold::ALWAYS_SAMPLE || th.should_sample(Randomness::random()),
         };
+        // Only a sampled span with a reliable threshold propagates `th`.
+        let reliable_threshold = threshold.filter(|_| sampled && adjusted_count_reliable);
         let decision = if sampled {
             SamplingDecision::RecordAndSample
         } else {
@@ -204,7 +195,7 @@ impl ShouldSample for CompositeSampler {
 
         SamplingResult {
             decision,
-            // The specification forbids evaluating the attributes of a dropped span.
+            // Borrowed attributes are only cloned for sampled spans.
             attributes: if sampled {
                 attributes.into_vec()
             } else {

@@ -92,7 +92,8 @@ impl ShouldSampleComposable for ComposableSampler {
                     // Attributes are only added to sampled spans.
                     return intent;
                 }
-                // Borrowed, so nothing is cloned unless the span is sampled.
+                // Borrowed: cloned only when the span is sampled, or when merged with the
+                // delegate's own attributes.
                 intent.attributes = std::mem::take(&mut intent.attributes)
                     .merge(IntentAttributes::borrowed(attributes));
                 intent
