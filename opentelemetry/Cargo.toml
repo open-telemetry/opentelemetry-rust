@@ -41,6 +41,7 @@ logs = []
 internal-logs = ["tracing"]
 experimental_metrics_bound_instruments = ["metrics"]
 experimental_context_observer = []
+experimental_trace_span_type = ["trace"]
 
 [dev-dependencies]
 # for documentation tests

@@ -1327,6 +1327,8 @@ mod tests {
             links: SpanLinks::default(),
             status: Status::Unset,
             instrumentation_scope: Default::default(),
+            #[cfg(feature = "experimental_trace_span_type")]
+            span_type: None,
         };
         processor.on_end(FinishedSpan::borrowed(&unsampled));
         assert!(exporter.get_finished_spans().unwrap().is_empty());
@@ -1495,6 +1497,8 @@ mod tests {
             links: SpanLinks::default(),
             status: Status::Unset,
             instrumentation_scope: Default::default(),
+            #[cfg(feature = "experimental_trace_span_type")]
+            span_type: None,
         }
     }
 

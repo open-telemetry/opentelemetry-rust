@@ -58,6 +58,7 @@ rt-tokio = ["tokio/rt", "tokio/time", "tokio-stream", "experimental_async_runtim
 rt-tokio-current-thread = ["tokio/rt", "tokio/time", "tokio-stream", "experimental_async_runtime"]
 internal-logs = ["opentelemetry/internal-logs"]
 experimental_trace_probability_sampler = ["trace"]
+experimental_trace_span_type = ["trace", "opentelemetry/experimental_trace_span_type"]
 experimental_metrics_periodicreader_with_async_runtime = ["metrics", "experimental_async_runtime"]
 spec_unstable_metrics_views = ["metrics"]
 experimental_metrics_custom_reader = ["metrics"]
