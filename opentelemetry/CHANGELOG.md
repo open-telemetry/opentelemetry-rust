@@ -2,6 +2,22 @@
 
 ## vNext
 
+- **Breaking:** `trace::SpanBuilder` is now `#[non_exhaustive]`, so new fields
+  can be added without breaking changes. It can no longer be constructed with a
+  struct literal (including `..Default::default()`) outside this crate; its
+  fields stay public and can still be assigned. Use `SpanBuilder::from_name`,
+  `Tracer::span_builder` or `SpanBuilder::default()` with the `with_*` methods:
+  ([#XXXX](https://github.com/open-telemetry/opentelemetry-rust/pull/XXXX))
+
+  ```diff
+  - let builder = SpanBuilder {
+  -     name: "my-span".into(),
+  -     span_kind: Some(SpanKind::Server),
+  -     ..Default::default()
+  - };
+  + let builder = SpanBuilder::from_name("my-span").with_kind(SpanKind::Server);
+  ```
+
 - Added `TraceFlags::RANDOM`, `TraceFlags::is_random`, `TraceFlags::with_random`, and
   `SpanContext::is_random` for the W3C Trace Context Level 2 `random-trace-id` flag
   ([#3270](https://github.com/open-telemetry/opentelemetry-rust/issues/3270)).
