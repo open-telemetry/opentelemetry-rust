@@ -76,7 +76,12 @@ pub trait SpanExporter: Send + Sync + Debug {
 
 /// `SpanData` contains all the information collected by a `Span` and can be used
 /// by exporters as a standard input.
+///
+/// `SpanData` is `#[non_exhaustive]`: new fields may be added in future
+/// releases, so it cannot be constructed with a struct literal outside of this
+/// crate. Its fields remain public and can be read, moved out of, and assigned.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SpanData {
     /// Exportable `SpanContext`
     pub span_context: SpanContext,

@@ -327,19 +327,26 @@ pub trait Tracer {
 /// let tracer = global::tracer("example-tracer");
 ///
 /// // The builder can be used to create a span directly with the tracer
-/// let _span = tracer.build(SpanBuilder {
-///     name: "example-span-name".into(),
-///     span_kind: Some(SpanKind::Server),
-///     ..Default::default()
-/// });
+/// let _span = tracer.build(SpanBuilder::from_name("example-span-name").with_kind(SpanKind::Server));
 ///
 /// // Or used with builder pattern
 /// let _span = tracer
 ///     .span_builder("example-span-name")
 ///     .with_kind(SpanKind::Server)
 ///     .start(&tracer);
+///
+/// // Fields are public and can also be assigned directly
+/// let mut builder = SpanBuilder::from_name("example-span-name");
+/// builder.span_kind = Some(SpanKind::Server);
+/// let _span = builder.start(&tracer);
 /// ```
+///
+/// `SpanBuilder` is `#[non_exhaustive]`: new fields may be added in future
+/// releases, so it cannot be constructed with a struct literal outside of this
+/// crate. Use [`SpanBuilder::from_name`], [`Tracer::span_builder`] or
+/// [`Default::default`] and the `with_*` methods instead.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct SpanBuilder {
     /// Span kind
     pub span_kind: Option<SpanKind>,
