@@ -18,7 +18,7 @@
   `CompositeSampler` turns the `SamplingIntent` of a `ShouldSampleComposable`
   into a sampling decision and maintains the `ot` `th` TraceState value. The
   built-in `ComposableSampler` provides `AlwaysOn`, `AlwaysOff`, `Probability`,
-  `ParentThreshold` and `Annotating`; implement `ShouldSampleComposable` to
+  `ParentThreshold` and `Annotating`. Implement `ShouldSampleComposable` to
   write your own. `Threshold`, `Randomness` and `SamplingParameters` expose the
   consistent sampling state to custom samplers.
   ([#3912](https://github.com/open-telemetry/opentelemetry-rust/pull/3912))
@@ -26,7 +26,7 @@
   feature is renamed to `experimental_trace_consistent_sampling`.
   `ProbabilitySampler` is now a `CompositeSampler` over
   `ComposableSampler::probability`, so a dropped span's TraceState no longer
-  keeps the parent's `th` value, and `ot` sub-keys are written in `th;rv;...`
+  keeps the parent's `th` value and `ot` sub-keys are written in `th;rv;...`
   order.
   ([#3912](https://github.com/open-telemetry/opentelemetry-rust/pull/3912))
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one

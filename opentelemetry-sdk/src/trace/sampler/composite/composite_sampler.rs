@@ -1,5 +1,5 @@
 use super::threshold::Randomness;
-use super::trace_state::{OtelTraceState, OTEL_TRACE_STATE_KEY};
+use super::trace_state::{OtTraceState, OTEL_TRACE_STATE_KEY};
 use super::{
     ComposableSampler, SamplingIntent, SamplingParameters, ShouldSampleComposable, Threshold,
 };
@@ -64,7 +64,7 @@ impl CompositeSampler {
     fn with_ot(
         &self,
         base: Cow<'_, TraceState>,
-        ot: &OtelTraceState<'_>,
+        ot: &OtTraceState<'_>,
         threshold: Option<Threshold>,
     ) -> TraceState {
         let value = ot
@@ -130,7 +130,7 @@ impl ShouldSample for CompositeSampler {
             .filter(|sc| !sc.is_valid() || sc.trace_id() == trace_id);
         let empty = TraceState::NONE;
         let parent_trace_state = span_context.map_or(&empty, |sc| sc.trace_state());
-        let ot = OtelTraceState::parse(
+        let ot = OtTraceState::parse(
             parent_trace_state
                 .get(OTEL_TRACE_STATE_KEY)
                 .unwrap_or_default(),
