@@ -361,6 +361,27 @@ pub struct SpanBuilder {
 
     /// Span Links
     pub links: Option<Vec<Link>>,
+
+    /// Span type (**experimental**): identifies the class of spans this span
+    /// belongs to, as defined by semantic conventions, for example
+    /// `"http.client.request"` or `"db.client.operation"`.
+    ///
+    /// The span type:
+    ///
+    /// * is expected to uniquely identify the span structure (its name format,
+    ///   kind, attributes, error conditions and operation scope)
+    /// * MUST have low cardinality, typically lower than the span name
+    /// * MUST conform to the [span type syntax]: an ASCII letter followed by up
+    ///   to 254 ASCII letters, digits, `_` or `.` (case-sensitive, at most 255
+    ///   characters).
+    ///
+    /// The span type is set at span creation and cannot be changed afterward.
+    /// An empty span type is equivalent to no span type.
+    ///
+    /// [span type syntax]: https://github.com/open-telemetry/opentelemetry-specification/blob/main/specification/trace/api.md#span-type-syntax
+    #[cfg(feature = "experimental_trace_span_type")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "experimental_trace_span_type")))]
+    pub span_type: Option<Cow<'static, str>>,
 }
 
 /// SpanBuilder methods
@@ -377,6 +398,30 @@ impl SpanBuilder {
     pub fn with_kind(self, span_kind: SpanKind) -> Self {
         SpanBuilder {
             span_kind: Some(span_kind),
+            ..self
+        }
+    }
+
+    /// Assign span type (**experimental**).
+    ///
+    /// See [`SpanBuilder::span_type`] for the requirements a span type must
+    /// meet.
+    ///
+    /// ```
+    /// use opentelemetry::{global, trace::{SpanKind, Tracer}};
+    ///
+    /// let tracer = global::tracer("example-tracer");
+    /// let _span = tracer
+    ///     .span_builder("GET")
+    ///     .with_kind(SpanKind::Client)
+    ///     .with_span_type("http.client.request")
+    ///     .start(&tracer);
+    /// ```
+    #[cfg(feature = "experimental_trace_span_type")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "experimental_trace_span_type")))]
+    pub fn with_span_type<T: Into<Cow<'static, str>>>(self, span_type: T) -> Self {
+        SpanBuilder {
+            span_type: Some(span_type.into()),
             ..self
         }
     }

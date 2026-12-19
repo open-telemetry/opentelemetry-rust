@@ -32,6 +32,8 @@ pub fn new_test_export_span_data() -> SpanData {
         links: SpanLinks::default(),
         status: Status::Unset,
         instrumentation_scope: InstrumentationScope::default(),
+        #[cfg(feature = "experimental_trace_span_type")]
+        span_type: None,
     }
 }
 

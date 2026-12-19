@@ -147,11 +147,64 @@ impl SdkTracer {
                 events: span_events,
                 links: span_links,
                 status: Status::default(),
+                #[cfg(feature = "experimental_trace_span_type")]
+                span_type: builder.span_type.take(),
             },
             self,
             span_limits,
         )
     }
+}
+
+/// Maximum length of a span type, per the span type syntax.
+#[cfg(feature = "experimental_trace_span_type")]
+const SPAN_TYPE_MAX_LEN: usize = 255;
+
+/// Returns whether `span_type` conforms to the [span type syntax]:
+///
+/// ```abnf
+/// span-type = ALPHA 0*254("_" / "." / ALPHA / DIGIT)
+/// ```
+///
+/// [span type syntax]: https://github.com/open-telemetry/opentelemetry-specification/blob/main/specification/trace/api.md#span-type-syntax
+#[cfg(feature = "experimental_trace_span_type")]
+fn is_valid_span_type(span_type: &str) -> bool {
+    let bytes = span_type.as_bytes();
+    let Some((first, rest)) = bytes.split_first() else {
+        return false;
+    };
+    bytes.len() <= SPAN_TYPE_MAX_LEN
+        && first.is_ascii_alphabetic()
+        && rest
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'.')
+}
+
+/// Sanitizes and validates the span type provided at span creation.
+///
+/// An empty span type is treated as absent. An invalid span type is reported
+/// and dropped, and the span is created as if no span type was provided.
+#[cfg(feature = "experimental_trace_span_type")]
+fn sanitize_span_type(
+    span_type: Option<std::borrow::Cow<'static, str>>,
+    span_name: &str,
+) -> Option<std::borrow::Cow<'static, str>> {
+    let span_type = span_type.filter(|span_type| !span_type.is_empty())?;
+    if is_valid_span_type(&span_type) {
+        return Some(span_type);
+    }
+    // Truncate on a char boundary so arbitrarily long values cannot flood the log.
+    let truncated = span_type
+        .char_indices()
+        .nth(SPAN_TYPE_MAX_LEN)
+        .map_or(&*span_type, |(end, _)| &span_type[..end]);
+    opentelemetry::otel_warn!(
+        name: "Tracer.InvalidSpanType",
+        message = "Span type does not conform to the span type syntax (an ASCII letter followed by up to 254 ASCII letters, digits, '_' or '.'). The span is created without a span type.",
+        span_name = span_name,
+        span_type = truncated
+    );
+    None
 }
 
 impl opentelemetry::trace::Tracer for SdkTracer {
@@ -165,7 +218,9 @@ impl opentelemetry::trace::Tracer for SdkTracer {
     /// trace. A span is said to be a _root span_ if it does not have a parent. Each
     /// trace includes a single root span, which is the shared ancestor of all other
     /// spans in the trace.
-    fn build_with_context(&self, builder: SpanBuilder, parent_cx: &Context) -> Self::Span {
+    // `builder` is only mutated when span type validation is compiled in.
+    #[cfg_attr(not(feature = "experimental_trace_span_type"), allow(unused_mut))]
+    fn build_with_context(&self, mut builder: SpanBuilder, parent_cx: &Context) -> Self::Span {
         let provider = self.provider();
         if parent_cx.is_telemetry_suppressed() || provider.is_shutdown() {
             return Span::new_non_recording(SpanContext::empty_context(), self);
@@ -191,6 +246,13 @@ impl opentelemetry::trace::Tracer for SdkTracer {
             trace_id = config.id_generator.new_trace_id();
             trace_flags = TraceFlags::default().with_random(config.id_generator.is_random());
         };
+
+        // The span type must be validated before sampling, an invalid span type
+        // is dropped and the span is created as if none was provided.
+        #[cfg(feature = "experimental_trace_span_type")]
+        {
+            builder.span_type = sanitize_span_type(builder.span_type.take(), &builder.name);
+        }
 
         let samplings_result = config.sampler.should_sample(
             Some(parent_cx),
@@ -934,5 +996,85 @@ mod tests {
             SpanId::INVALID,
             "an invalid parent must not be recorded as the parent"
         );
+    }
+
+    #[cfg(feature = "experimental_trace_span_type")]
+    mod span_type {
+        use super::super::is_valid_span_type;
+        use crate::trace::{InMemorySpanExporter, Sampler, SdkTracerProvider, SimpleSpanProcessor};
+        use opentelemetry::trace::{Span as _, Tracer, TracerProvider};
+        use opentelemetry::KeyValue;
+
+        #[test]
+        fn valid_span_types() {
+            let max_len = format!("a{}", "b".repeat(254));
+            for span_type in [
+                "http.client.request",
+                "gen_ai.client.inference",
+                "db.client.operation",
+                "a",
+                "Z",
+                "a1",
+                "a_b.C_9",
+                // The syntax places no constraints on separator placement.
+                "a..b",
+                "a.",
+                "a_",
+                max_len.as_str(),
+            ] {
+                assert!(
+                    is_valid_span_type(span_type),
+                    "{span_type:?} should be valid"
+                );
+            }
+        }
+
+        #[test]
+        fn invalid_span_types() {
+            let too_long = format!("a{}", "b".repeat(255));
+            for span_type in [
+                "",
+                "1http",
+                "_http",
+                ".http",
+                "http-client",
+                "http/client",
+                "http:client",
+                "http client",
+                "http.client ",
+                "h\u{e9}llo",
+                too_long.as_str(),
+            ] {
+                assert!(
+                    !is_valid_span_type(span_type),
+                    "{span_type:?} should be invalid"
+                );
+            }
+        }
+
+        #[test]
+        fn invalid_span_type_still_creates_span() {
+            let exporter = InMemorySpanExporter::default();
+            let provider = SdkTracerProvider::builder()
+                .with_sampler(Sampler::AlwaysOn)
+                .with_span_processor(SimpleSpanProcessor::new(exporter.clone()))
+                .build();
+            let tracer = provider.tracer("test");
+
+            let mut span = tracer
+                .span_builder("GET")
+                .with_span_type("http-client")
+                .with_attributes([KeyValue::new("key", "value")])
+                .start(&tracer);
+            assert!(span.is_recording());
+            assert_eq!(span.span_type(), None);
+            span.end();
+
+            let spans = exporter.get_finished_spans().unwrap();
+            assert_eq!(spans.len(), 1);
+            assert_eq!(spans[0].name, "GET");
+            assert_eq!(spans[0].attributes, vec![KeyValue::new("key", "value")]);
+            assert_eq!(spans[0].span_type, None);
+        }
     }
 }

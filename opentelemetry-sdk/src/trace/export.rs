@@ -105,4 +105,13 @@ pub struct SpanData {
     pub status: Status,
     /// Instrumentation scope that produced this span
     pub instrumentation_scope: InstrumentationScope,
+    /// Span type (**experimental**): identifies the class of spans this span
+    /// belongs to, as defined by semantic conventions, for example
+    /// `"http.client.request"`.
+    ///
+    /// `None` if the span was created without a span type, or with one that
+    /// did not conform to the span type syntax.
+    #[cfg(feature = "experimental_trace_span_type")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "experimental_trace_span_type")))]
+    pub span_type: Option<Cow<'static, str>>,
 }

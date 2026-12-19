@@ -64,6 +64,9 @@ pub(crate) struct SpanData {
     pub(crate) links: crate::trace::SpanLinks,
     /// Span status
     pub(crate) status: Status,
+    /// Span type, validated at span creation
+    #[cfg(feature = "experimental_trace_span_type")]
+    pub(crate) span_type: Option<Cow<'static, str>>,
 }
 
 impl Span {
@@ -140,6 +143,16 @@ impl Span {
     /// Returns `None` if the span is not recording.
     pub fn name(&self) -> Option<&str> {
         Some(&self.data.as_ref()?.name)
+    }
+
+    /// Returns the span type of the span (**experimental**).
+    ///
+    /// Returns `None` if the span is not recording, was created without a span
+    /// type, or was created with a span type that failed validation.
+    #[cfg(feature = "experimental_trace_span_type")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "experimental_trace_span_type")))]
+    pub fn span_type(&self) -> Option<&str> {
+        self.data.as_ref()?.span_type.as_deref()
     }
 
     /// Returns the start time of the span.
@@ -511,6 +524,8 @@ fn build_export_data(
         links: data.links,
         status: data.status,
         instrumentation_scope: scope.clone(),
+        #[cfg(feature = "experimental_trace_span_type")]
+        span_type: data.span_type,
     }
 }
 
@@ -546,6 +561,8 @@ mod tests {
             events: SpanEvents::default(),
             links: SpanLinks::default(),
             status: Status::Unset,
+            #[cfg(feature = "experimental_trace_span_type")]
+            span_type: None,
         };
         (tracer, data)
     }
@@ -1091,6 +1108,8 @@ mod tests {
             links: SpanLinks::default(),
             status: Status::Unset,
             instrumentation_scope: Default::default(),
+            #[cfg(feature = "experimental_trace_span_type")]
+            span_type: None,
         };
 
         let orig_addr = span_data.attributes.as_ptr() as usize;
@@ -1123,6 +1142,8 @@ mod tests {
             links: SpanLinks::default(),
             status: Status::Unset,
             instrumentation_scope: Default::default(),
+            #[cfg(feature = "experimental_trace_span_type")]
+            span_type: None,
         };
 
         let orig_addr = span_data.attributes.as_ptr() as usize;
@@ -1159,6 +1180,8 @@ mod tests {
             links: SpanLinks::default(),
             status: Status::Unset,
             instrumentation_scope: Default::default(),
+            #[cfg(feature = "experimental_trace_span_type")]
+            span_type: None,
         };
 
         let orig_addr = span_data.attributes.as_ptr() as usize;
@@ -1203,6 +1226,8 @@ mod tests {
             links: SpanLinks::default(),
             status: Status::Unset,
             instrumentation_scope: Default::default(),
+            #[cfg(feature = "experimental_trace_span_type")]
+            span_type: None,
         };
 
         let finished = FinishedSpan::borrowed(&span_data);

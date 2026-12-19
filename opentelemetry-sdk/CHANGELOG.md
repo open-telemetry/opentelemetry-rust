@@ -2,6 +2,12 @@
 
 ## vNext
 
+- Added experimental span type support behind the `experimental_trace_span_type`
+  feature. Span types are validated at span creation, invalid values are
+  dropped with a warning. Exposed via `Span::span_type()` and
+  `SpanData::span_type`.
+  ([#3925](https://github.com/open-telemetry/opentelemetry-rust/pull/3925))
+
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
