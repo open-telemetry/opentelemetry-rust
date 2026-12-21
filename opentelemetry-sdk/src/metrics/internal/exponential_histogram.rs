@@ -1301,20 +1301,21 @@ mod tests {
 
     #[test]
     fn scale_underflow_drops_whole_measurement() {
-        // A single bucket cannot hold both values at any supported scale, so
-        // the second measurement is dropped.
+        // Bucket lower bounds are exclusive, so 1.0 falls in bin -1 and 2.0 in
+        // bin 0 at every scale: a single bucket never holds both, and the
+        // second measurement is dropped. Small values keep a wrong sum visible.
         let mut dp = ExpoHistogramDataPoint::<f64>::new(&BucketConfig {
             max_size: 1,
             max_scale: EXPO_MAX_SCALE,
         });
-        dp.record(f64::MAX);
-        dp.record(f64::MIN_POSITIVE);
+        dp.record(2.0);
+        dp.record(1.0);
 
         assert_eq!(dp.pos_buckets.counts, vec![1]);
         assert_eq!(dp.count, 1);
-        assert_eq!(dp.min, f64::MAX);
-        assert_eq!(dp.max, f64::MAX);
-        assert_eq!(dp.sum, f64::MAX);
+        assert_eq!(dp.min, 2.0);
+        assert_eq!(dp.max, 2.0);
+        assert_eq!(dp.sum, 2.0);
     }
 
     #[test]
