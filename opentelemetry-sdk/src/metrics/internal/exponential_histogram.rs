@@ -1319,6 +1319,24 @@ mod tests {
     }
 
     #[test]
+    fn scale_underflow_drops_extreme_measurement() {
+        // The widest possible bin range: at scale 20 these values sit in bins
+        // 1073741823 and -1071644673, close to i32 overflow in scale_change.
+        // The sum is not checked: f64::MAX + f64::MIN_POSITIVE rounds to f64::MAX.
+        let mut dp = ExpoHistogramDataPoint::<f64>::new(&BucketConfig {
+            max_size: 1,
+            max_scale: EXPO_MAX_SCALE,
+        });
+        dp.record(f64::MAX);
+        dp.record(f64::MIN_POSITIVE);
+
+        assert_eq!(dp.pos_buckets.counts, vec![1]);
+        assert_eq!(dp.count, 1);
+        assert_eq!(dp.min, f64::MAX);
+        assert_eq!(dp.max, f64::MAX);
+    }
+
+    #[test]
     fn zero_is_counted_without_a_bucket() {
         let mut dp = ExpoHistogramDataPoint::<f64>::new(&BucketConfig {
             max_size: 4,
