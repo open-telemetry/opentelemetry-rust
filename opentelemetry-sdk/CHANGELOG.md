@@ -2,6 +2,10 @@
 
 ## vNext
 
+- `Resource::builder()` now gives `OTEL_SERVICE_NAME` precedence over
+  `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, as the Resource SDK
+  specification and the crate documentation require. Previously the value from
+  `OTEL_RESOURCE_ATTRIBUTES` won when both were set.
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.
