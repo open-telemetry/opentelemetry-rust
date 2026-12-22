@@ -40,6 +40,7 @@ Throughput: 5,075,400 iterations/sec
 ## Feature flags
 
 "stats" - Prints memory and CPU usage. Has slight impact on throughput.
+Requires Rust 1.95 or newer.
 
 ```sh
 cargo run --release --bin metrics --features=stats
