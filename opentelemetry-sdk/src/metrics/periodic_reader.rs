@@ -61,7 +61,9 @@ where
     fn with_env_batch_size(exporter: E, env_batch_size: Option<usize>) -> Self {
         let interval = env::var(OTEL_METRIC_EXPORT_INTERVAL)
             .ok()
-            .and_then(|v| v.parse().map(Duration::from_millis).ok())
+            .and_then(|v| v.parse().ok())
+            .filter(|millis: &u64| *millis > 0)
+            .map(Duration::from_millis)
             .unwrap_or(OTEL_METRIC_EXPORT_INTERVAL_DEFAULT);
 
         PeriodicReaderBuilder {
@@ -674,6 +676,28 @@ mod tests {
 
     // use below command to run all tests
     // cargo test metrics::periodic_reader::tests --features=testing,spec_unstable_metrics_views -- --nocapture
+
+    #[test]
+    fn zero_interval_from_env_uses_default() {
+        for value in ["0", "00"] {
+            temp_env::with_var(super::OTEL_METRIC_EXPORT_INTERVAL, Some(value), || {
+                let builder = PeriodicReader::builder(InMemoryMetricExporter::default());
+                assert_eq!(
+                    builder.interval,
+                    super::OTEL_METRIC_EXPORT_INTERVAL_DEFAULT,
+                    "OTEL_METRIC_EXPORT_INTERVAL={value}"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn interval_from_env_is_honored() {
+        temp_env::with_var(super::OTEL_METRIC_EXPORT_INTERVAL, Some("250"), || {
+            let builder = PeriodicReader::builder(InMemoryMetricExporter::default());
+            assert_eq!(builder.interval, Duration::from_millis(250));
+        });
+    }
 
     #[derive(Debug, Clone)]
     struct MetricExporterThatFailsOnlyOnFirst {
