@@ -22,11 +22,11 @@ tracing = {workspace = true}
 opentelemetry-otlp = { path = "../../../opentelemetry-otlp", default-features = false }
 
 [dev-dependencies]
-ctor = { workspace = true }
 prost = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(unix)'.dev-dependencies]
+dtor = "0.13.1"
 opentelemetry-appender-tracing = { path = "../../../opentelemetry-appender-tracing", default-features = false}
 
 [features]
