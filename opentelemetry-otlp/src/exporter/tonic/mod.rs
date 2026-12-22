@@ -692,12 +692,12 @@ pub trait WithTonicConfig: super::sealed::WithTonicConfig {
     /// Set the compression algorithm to use when communicating with the collector.
     fn with_compression(self, compression: Compression) -> Self;
 
-    /// Use `channel` as tonic's transport channel.
-    /// this will override tls config and should only be used
-    /// when working with non-HTTP transports.
+    /// Use a preconfigured Tonic transport channel, such as a load-balanced
+    /// channel or one using a custom connector.
     ///
-    /// Users MUST make sure the timeout is
-    /// the same as the channel's timeout.
+    /// A custom channel takes precedence over the builder's endpoint and TLS
+    /// settings. Configure TLS on the channel's endpoints and keep the exporter
+    /// timeout in sync with the channel's timeout.
     fn with_channel(self, channel: tonic::transport::Channel) -> Self;
 
     /// Use a custom `interceptor` to modify each outbound request.
