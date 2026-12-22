@@ -3,7 +3,8 @@
 //! Implementation of `ResourceDetector` to extract a `Resource` from environment
 //! variables.
 use crate::resource::{Resource, ResourceDetector};
-use opentelemetry::{Key, KeyValue, Value};
+use opentelemetry::{otel_warn, Key, KeyValue, Value};
+use percent_encoding::percent_decode_str;
 use std::env;
 
 const OTEL_RESOURCE_ATTRIBUTES: &str = "OTEL_RESOURCE_ATTRIBUTES";
@@ -42,19 +43,42 @@ impl Default for EnvResourceDetector {
 
 /// Extract key value pairs and construct a resource from resources string like
 /// key1=value1,key2=value2,...
+///
+/// Keys and values are percent-decoded. As required by the specification, the
+/// whole string is discarded if any of them does not decode to valid UTF-8.
 fn construct_otel_resources(s: String) -> Resource {
-    Resource::builder_empty()
-        .with_attributes(s.split_terminator(',').filter_map(|entry| {
-            let parts = match entry.split_once('=') {
-                Some(p) => p,
-                None => return None,
-            };
-            let key = parts.0.trim();
-            let value = parts.1.trim();
+    let attributes = s
+        .split_terminator(',')
+        .filter_map(|entry| entry.split_once('='))
+        .map(|(key, value)| {
+            // Whitespace is trimmed before decoding so that encoded whitespace
+            // such as `%20` is kept.
+            Some(KeyValue::new(decode(key.trim())?, decode(value.trim())?))
+        })
+        .collect::<Option<Vec<_>>>();
 
-            Some(KeyValue::new(key.to_owned(), value.to_owned()))
-        }))
-        .build()
+    match attributes {
+        Some(attributes) => Resource::builder_empty()
+            .with_attributes(attributes)
+            .build(),
+        None => {
+            otel_warn!(
+                name: "EnvResourceDetector.Detect.InvalidUtf8",
+                message = "OTEL_RESOURCE_ATTRIBUTES is ignored because a key or value does not percent-decode to valid UTF-8",
+            );
+            Resource::empty()
+        }
+    }
+}
+
+/// Percent-decodes `s`, or returns `None` if the result is not valid UTF-8.
+///
+/// A `%` that is not followed by two hexadecimal digits is kept as is.
+fn decode(s: &str) -> Option<String> {
+    percent_decode_str(s)
+        .decode_utf8()
+        .ok()
+        .map(|decoded| decoded.into_owned())
 }
 
 /// There are attributes which MUST be provided by the SDK as specified in
@@ -124,7 +148,7 @@ mod tests {
             [
                 (
                     "OTEL_RESOURCE_ATTRIBUTES",
-                    Some("key=value, k = v , a= x, a=z,base64=SGVsbG8sIFdvcmxkIQ=="),
+                    Some("key=value, k = v , a= x, a=z,base64=SGVsbG8sIFdvcmxkIQ==,encoded=user%20id%3D42%2C%20name%3D%22foo%22,enc%2Ckey%3D=encoded key,utf8=caf%C3%A9,space= %20x%20 ,literal=100%,no_hex=%zz"),
                 ),
                 ("IRRELEVANT", Some("20200810")),
             ],
@@ -140,6 +164,15 @@ mod tests {
                             KeyValue::new("a", "x"),
                             KeyValue::new("a", "z"),
                             KeyValue::new("base64", "SGVsbG8sIFdvcmxkIQ=="), // base64('Hello, World!')
+                            // Keys and values are percent-decoded per the Resource SDK spec.
+                            KeyValue::new("encoded", "user id=42, name=\"foo\""),
+                            KeyValue::new("enc,key=", "encoded key"),
+                            KeyValue::new("utf8", "café"),
+                            // Only unencoded surrounding whitespace is trimmed.
+                            KeyValue::new("space", " x "),
+                            // A `%` that does not start an escape is kept.
+                            KeyValue::new("literal", "100%"),
+                            KeyValue::new("no_hex", "%zz"),
                         ])
                         .build()
                 );
@@ -151,6 +184,18 @@ mod tests {
             let resource = detector.detect();
             assert!(resource.is_empty());
         });
+    }
+
+    #[test]
+    fn test_read_from_env_discards_all_on_invalid_utf8() {
+        // The whole variable is discarded if any key or value does not
+        // percent-decode to valid UTF-8.
+        for value in ["key=value,bad=%FF", "%FF=bad,key=value", "key=%C3"] {
+            temp_env::with_var(OTEL_RESOURCE_ATTRIBUTES, Some(value), || {
+                let resource = EnvResourceDetector::new().detect();
+                assert!(resource.is_empty(), "{value}");
+            });
+        }
     }
 
     #[test]

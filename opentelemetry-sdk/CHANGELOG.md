@@ -2,6 +2,12 @@
 
 ## vNext
 
+- `EnvResourceDetector` now percent-decodes attribute keys and values read from
+  `OTEL_RESOURCE_ATTRIBUTES`, as required by the Resource SDK specification.
+  For example, `OTEL_RESOURCE_ATTRIBUTES=key=hello%20world` now yields the
+  value `hello world`. If a key or value does not percent-decode to valid
+  UTF-8, the whole variable is ignored and a warning is logged.
+  ([#857](https://github.com/open-telemetry/opentelemetry-rust/issues/857))
 - Fix `PeriodicReader` treating `OTEL_METRIC_EXPORT_INTERVAL=0` as a zero
   duration. A zero interval now falls back to the default, matching
   `with_interval`, instead of exporting in a tight loop. For the async-runtime
