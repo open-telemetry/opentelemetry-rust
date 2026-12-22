@@ -2,6 +2,10 @@
 
 ## vNext
 
+- `Resource::builder()` now gives `OTEL_SERVICE_NAME` precedence over
+  `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, as the Resource SDK
+  specification and the crate documentation require. Previously the value from
+  `OTEL_RESOURCE_ATTRIBUTES` won when both were set.
 - Fix `PeriodicReader` treating `OTEL_METRIC_EXPORT_INTERVAL=0` as a zero
   duration. A zero interval now falls back to the default, matching
   `with_interval`, instead of exporting in a tight loop. For the async-runtime
