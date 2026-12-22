@@ -142,11 +142,7 @@ impl Default for TonicExporterBuilder {
     fn default() -> Self {
         TonicExporterBuilder {
             tonic_config: TonicConfig {
-                metadata: Some(MetadataMap::from_headers(
-                    (&default_headers())
-                        .try_into()
-                        .expect("Invalid tonic headers"),
-                )),
+                metadata: None,
                 #[cfg(any(
                     feature = "tls-ring",
                     feature = "tls-aws-lc",
@@ -220,10 +216,7 @@ impl TonicExporterBuilder {
 
         let (headers_from_env, headers_for_logging) = parse_headers_from_env(signal_headers_var);
 
-        let metadata = merge_metadata_with_headers_from_env(
-            self.tonic_config.metadata.unwrap_or_default(),
-            headers_from_env,
-        );
+        let metadata = resolve_metadata(self.tonic_config.metadata, headers_from_env);
 
         let add_metadata = move |mut req: tonic::Request<()>| {
             for key_and_value in metadata.iter() {
@@ -588,6 +581,17 @@ fn apply_insecure_scheme(endpoint: String, insecure: bool) -> String {
     }
 }
 
+/// Lowest to highest precedence: SDK defaults, environment variables,
+/// metadata set through the builder.
+fn resolve_metadata(metadata: Option<MetadataMap>, headers_from_env: HeaderMap) -> MetadataMap {
+    let mut headers_with_defaults: HeaderMap = (&default_headers())
+        .try_into()
+        .expect("Invalid tonic headers");
+    headers_with_defaults.extend(headers_from_env);
+
+    merge_metadata_with_headers_from_env(metadata.unwrap_or_default(), headers_with_defaults)
+}
+
 fn merge_metadata_with_headers_from_env(
     metadata: MetadataMap,
     headers_from_env: HeaderMap,
@@ -897,30 +901,65 @@ mod tests {
         let mut metadata = MetadataMap::new();
         metadata.insert("foo", "bar".parse().unwrap());
         let builder = TonicExporterBuilder::default().with_metadata(metadata);
-        let result = builder.tonic_config.metadata.unwrap();
+        let result = builder.tonic_config.metadata.clone().unwrap();
         let foo = result
             .get("foo")
             .expect("there to always be an entry for foo");
         assert_eq!(foo, &MetadataValue::try_from("bar").unwrap());
-        assert!(result.get("User-Agent").is_some());
+        assert_eq!(result.len(), 1);
 
-        // metadata should override entries with the same key in the default one
+        // calling it again keeps earlier entries and overrides same-named ones
         let mut metadata = MetadataMap::new();
         metadata.insert("user-agent", "baz".parse().unwrap());
-        let builder = TonicExporterBuilder::default().with_metadata(metadata);
+        let builder = builder.with_metadata(metadata);
         let result = builder.tonic_config.metadata.unwrap();
         assert_eq!(
             result.get("User-Agent").unwrap(),
             &MetadataValue::try_from("baz").unwrap()
         );
-        assert_eq!(
-            result.len(),
-            TonicExporterBuilder::default()
-                .tonic_config
-                .metadata
-                .unwrap()
-                .len()
+        assert_eq!(result.len(), 2);
+    }
+
+    fn resolved_metadata(code_metadata: Option<MetadataMap>) -> MetadataMap {
+        let mut builder = TonicExporterBuilder::default();
+        if let Some(metadata) = code_metadata {
+            builder = builder.with_metadata(metadata);
+        }
+        let (headers_from_env, _) =
+            super::parse_headers_from_env(OTEL_EXPORTER_OTLP_TRACES_HEADERS);
+        super::resolve_metadata(builder.tonic_config.metadata, headers_from_env)
+    }
+
+    #[test]
+    fn test_env_headers_win_over_default_user_agent() {
+        run_env_test(
+            vec![(OTEL_EXPORTER_OTLP_TRACES_HEADERS, "user-agent=from-env")],
+            || {
+                let result = resolved_metadata(None);
+                assert_eq!(
+                    result.get("user-agent").unwrap(),
+                    MetadataValue::from_static("from-env")
+                );
+                assert_eq!(result.get_all("user-agent").iter().count(), 1);
+            },
         );
+        run_env_test(vec![], || {
+            let result = resolved_metadata(None);
+            assert!(result
+                .get("user-agent")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("OTel-OTLP-Exporter-Rust/"));
+
+            let mut metadata = MetadataMap::new();
+            metadata.insert("user-agent", "mine".parse().unwrap());
+            let result = resolved_metadata(Some(metadata));
+            assert_eq!(
+                result.get("user-agent").unwrap(),
+                MetadataValue::from_static("mine")
+            );
+        });
     }
 
     #[test]

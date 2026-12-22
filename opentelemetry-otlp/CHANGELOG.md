@@ -2,10 +2,13 @@
 
 ## vNext
 
-- Fix headers and gRPC metadata set through the builder being overridden by
-  `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_<SIGNAL>_HEADERS`. When
-  the same header name is set in both places, the value set in code now wins,
-  as documented. Headers that only appear in the environment are still sent.
+- **Bug fix**: When headers are set both in code (`with_headers` for HTTP,
+  `with_metadata` for gRPC) and via `OTEL_EXPORTER_OTLP_HEADERS` /
+  `OTEL_EXPORTER_OTLP_<SIGNAL>_HEADERS`, the two sets are merged per header name,
+  and the value from code now wins when the same header appears in both, as
+  documented. Previously the environment value won. Headers set only in the
+  environment are still sent. If you relied on an environment variable
+  overriding a header set in code, the value from code is now used.
   ([#3899](https://github.com/open-telemetry/opentelemetry-rust/pull/3899))
 - Document how to use and update a load-balanced Tonic channel for OTLP/gRPC.
 
