@@ -89,19 +89,10 @@ impl<T: Number> ExpoHistogramDataPoint<T> {
     ///
     /// It will rescale the buckets if needed.
     fn record(&mut self, v: T) {
-        self.count += 1;
-
-        if v < self.min {
-            self.min = v;
-        }
-        if v > self.max {
-            self.max = v;
-        }
-        self.sum += v;
-
         let abs_v = v.into_float().abs();
 
         if abs_v == 0.0 {
+            self.record_stats(v);
             self.zero_count += 1;
             return;
         }
@@ -152,11 +143,28 @@ impl<T: Number> ExpoHistogramDataPoint<T> {
             bin = self.get_bin(abs_v);
         }
 
+        // Only count the measurement once it is known to land in a bucket, so
+        // that `count` always equals the sum of all bucket counts.
+        self.record_stats(v);
+
         if v_is_negative {
             self.neg_buckets.record(bin)
         } else {
             self.pos_buckets.record(bin)
         }
+    }
+
+    /// Updates count, min, max and sum for a measurement that is being kept.
+    fn record_stats(&mut self, v: T) {
+        self.count += 1;
+
+        if v < self.min {
+            self.min = v;
+        }
+        if v > self.max {
+            self.max = v;
+        }
+        self.sum += v;
     }
 
     /// the bin `v` should be recorded into.
@@ -1289,6 +1297,61 @@ mod tests {
             );
             assert_eq!(got, test.want, "incorrect scale change, {}", test.name);
         }
+    }
+
+    #[test]
+    fn scale_underflow_drops_whole_measurement() {
+        // Bucket lower bounds are exclusive, so 1.0 falls in bin -1 and 2.0 in
+        // bin 0 at every scale: a single bucket never holds both, and the
+        // second measurement is dropped. Small values keep a wrong sum visible.
+        let mut dp = ExpoHistogramDataPoint::<f64>::new(&BucketConfig {
+            max_size: 1,
+            max_scale: EXPO_MAX_SCALE,
+        });
+        dp.record(2.0);
+        dp.record(1.0);
+
+        assert_eq!(dp.pos_buckets.counts, vec![1]);
+        assert_eq!(dp.count, 1);
+        assert_eq!(dp.min, 2.0);
+        assert_eq!(dp.max, 2.0);
+        assert_eq!(dp.sum, 2.0);
+    }
+
+    #[test]
+    fn scale_underflow_drops_extreme_measurement() {
+        // The widest possible bin range: at scale 20 these values sit in bins
+        // 1073741823 and -1071644673, close to i32 overflow in scale_change.
+        // The sum is not checked: f64::MAX + f64::MIN_POSITIVE rounds to f64::MAX.
+        let mut dp = ExpoHistogramDataPoint::<f64>::new(&BucketConfig {
+            max_size: 1,
+            max_scale: EXPO_MAX_SCALE,
+        });
+        dp.record(f64::MAX);
+        dp.record(f64::MIN_POSITIVE);
+
+        assert_eq!(dp.pos_buckets.counts, vec![1]);
+        assert_eq!(dp.count, 1);
+        assert_eq!(dp.min, f64::MAX);
+        assert_eq!(dp.max, f64::MAX);
+    }
+
+    #[test]
+    fn zero_is_counted_without_a_bucket() {
+        let mut dp = ExpoHistogramDataPoint::<f64>::new(&BucketConfig {
+            max_size: 4,
+            max_scale: EXPO_MAX_SCALE,
+        });
+        dp.record(0.0);
+        dp.record(-0.0);
+
+        assert_eq!(dp.zero_count, 2);
+        assert_eq!(dp.count, 2);
+        assert_eq!(dp.min, 0.0);
+        assert_eq!(dp.max, 0.0);
+        assert_eq!(dp.sum, 0.0);
+        assert!(dp.pos_buckets.counts.is_empty());
+        assert!(dp.neg_buckets.counts.is_empty());
     }
 
     #[test]

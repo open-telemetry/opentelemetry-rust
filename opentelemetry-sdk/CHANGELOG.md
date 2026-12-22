@@ -2,6 +2,11 @@
 
 ## vNext
 
+- Fix the `Base2ExponentialHistogram` aggregation counting measurements it
+  drops because they cannot fit into `max_size` buckets at any supported scale.
+  They no longer contribute to `count`, `sum`, `min` and `max`, so `count`
+  again equals the sum of the bucket counts.
+  ([#3906](https://github.com/open-telemetry/opentelemetry-rust/pull/3906))
 - Fix `PeriodicReader` treating `OTEL_METRIC_EXPORT_INTERVAL=0` as a zero
   duration. A zero interval now falls back to the default, matching
   `with_interval`, instead of exporting in a tight loop. For the async-runtime
