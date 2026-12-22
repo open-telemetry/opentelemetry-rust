@@ -26,7 +26,7 @@ prost = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(unix)'.dev-dependencies]
-dtor = "0.13.1"
+dtor = { workspace = true }
 opentelemetry-appender-tracing = { path = "../../../opentelemetry-appender-tracing", default-features = false}
 
 [features]
