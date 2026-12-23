@@ -337,6 +337,29 @@ impl<T: SpanExporter> SimpleSpanProcessor<T> {
     }
 }
 
+// A const Cell has no destructor and remains accessible during TLS teardown.
+thread_local! {
+    static IN_SIMPLE_SPAN_EXPORT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct SimpleSpanExportGuard;
+
+impl Drop for SimpleSpanExportGuard {
+    fn drop(&mut self) {
+        IN_SIMPLE_SPAN_EXPORT.with(|active| active.set(false));
+    }
+}
+
+fn enter_simple_span_export() -> Option<SimpleSpanExportGuard> {
+    IN_SIMPLE_SPAN_EXPORT.with(|active| {
+        if active.replace(true) {
+            None
+        } else {
+            Some(SimpleSpanExportGuard)
+        }
+    })
+}
+
 impl<T: SpanExporter> SpanProcessor for SimpleSpanProcessor<T> {
     fn on_start(&self, _span: &mut Span, _cx: &Context) {
         // Ignored
@@ -347,7 +370,7 @@ impl<T: SpanExporter> SpanProcessor for SimpleSpanProcessor<T> {
             return;
         }
         // Avoid attaching a suppression context since get_active_span may hold an immutable borrow of CURRENT_CONTEXT.
-        let Some(_reentrancy_guard) = crate::util::enter_simple_export() else {
+        let Some(_reentrancy_guard) = enter_simple_span_export() else {
             return;
         };
         let span = span.into_owned();
@@ -1325,12 +1348,14 @@ mod tests {
         let after = Probe(SimpleSpanProcessor::new(exporter.clone()));
         std::thread::spawn(move || {
             BEFORE.with(|slot| assert!(slot.set(before).is_ok()));
+            let _ = std::thread::current();
             futures_executor::block_on(async {});
         })
         .join()
         .unwrap();
         std::thread::spawn(move || {
             futures_executor::block_on(async {});
+            let _ = std::thread::current();
             AFTER.with(|slot| assert!(slot.set(after).is_ok()));
         })
         .join()
