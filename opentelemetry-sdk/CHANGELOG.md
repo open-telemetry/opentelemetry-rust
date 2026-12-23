@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Added `sum_if_recorded` accessors to histogram data points so exporters can
+  distinguish an unrecorded sum from a recorded zero.
+  ([#3804](https://github.com/open-telemetry/opentelemetry-rust/issues/3804))
 - `Resource::builder()` now gives `OTEL_SERVICE_NAME` precedence over
   `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, as the Resource SDK
   specification and the crate documentation require. Previously the value from
