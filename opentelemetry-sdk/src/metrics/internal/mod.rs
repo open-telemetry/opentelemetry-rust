@@ -195,8 +195,11 @@ where
             new_tracker.aggregator.update(value);
             new_tracker.has_been_updated.store(true, Ordering::Release);
 
-            // Insert tracker with the attributes in the provided and sorted orders
-            trackers.insert(Box::from(attributes), new_tracker.clone());
+            // Insert tracker with the attributes in the sorted order, and in the provided
+            // order when that differs
+            if !is_sorted_and_deduped(attributes) {
+                trackers.insert(Box::from(attributes), new_tracker.clone());
+            }
             trackers.insert(sorted_attrs.into_boxed_slice(), new_tracker);
 
             self.count.fetch_add(1, Ordering::SeqCst);
@@ -275,7 +278,7 @@ where
             // Insert with both the original and sorted orderings so subsequent
             // unbound measure() calls hit the fast path regardless of attr order.
             // Mirrors `measure()`'s insert pattern.
-            if original != sorted_attrs.as_slice() {
+            if !is_sorted_and_deduped(original) {
                 trackers.insert(Box::from(original), new_tracker.clone());
             }
             trackers.insert(sorted_attrs.into_boxed_slice(), new_tracker.clone());
@@ -326,11 +329,11 @@ where
             return;
         };
 
-        let mut seen = HashSet::new();
-        for (attrs, tracker) in trackers.iter() {
-            if seen.insert(Arc::as_ptr(tracker)) {
-                dest.push(map_fn(attrs.to_vec(), &tracker.aggregator));
-            }
+        for (attrs, tracker) in trackers
+            .iter()
+            .filter(|(attrs, _)| is_sorted_and_deduped(attrs))
+        {
+            dest.push(map_fn(attrs.to_vec(), &tracker.aggregator));
         }
     }
 
@@ -362,17 +365,17 @@ where
                 return;
             };
 
-            let mut seen = HashSet::new();
-            for (attrs, tracker) in trackers.iter() {
-                if seen.insert(Arc::as_ptr(tracker)) {
-                    if tracker.has_been_updated.swap(false, Ordering::Acquire) {
-                        dest.push(map_fn(attrs.to_vec(), &tracker.aggregator));
-                    } else if &**attrs != overflow_attrs
-                        && tracker.bound_count.load(Ordering::Relaxed) == 0
-                    {
-                        // Stale and not bound — candidate for eviction
-                        stale_entries.push(Arc::clone(tracker));
-                    }
+            for (attrs, tracker) in trackers
+                .iter()
+                .filter(|(attrs, _)| is_sorted_and_deduped(attrs))
+            {
+                if tracker.has_been_updated.swap(false, Ordering::Acquire) {
+                    dest.push(map_fn(attrs.to_vec(), &tracker.aggregator));
+                } else if &**attrs != overflow_attrs
+                    && tracker.bound_count.load(Ordering::Relaxed) == 0
+                {
+                    // Stale and not bound — candidate for eviction
+                    stale_entries.push(Arc::clone(tracker));
                 }
             }
             // Read lock released here
@@ -430,14 +433,14 @@ where
             // Write lock released here
         };
 
-        let mut seen = HashSet::new();
-        for (attrs, tracker) in old_trackers {
-            if seen.insert(Arc::as_ptr(&tracker)) {
-                dest.push(map_fn(
-                    attrs.into_vec(),
-                    tracker.aggregator.clone_and_reset(&self.config),
-                ));
-            }
+        for (attrs, tracker) in old_trackers
+            .into_iter()
+            .filter(|(attrs, _)| is_sorted_and_deduped(attrs))
+        {
+            dest.push(map_fn(
+                attrs.into_vec(),
+                tracker.aggregator.clone_and_reset(&self.config),
+            ));
         }
     }
 }
@@ -449,6 +452,12 @@ fn prepare_data<T>(data: &mut Vec<T>, list_len: usize) {
     if total_len > data.capacity() {
         data.reserve_exact(total_len - data.capacity());
     }
+}
+
+/// True for exactly one key of each tracker: its sorted, deduplicated attributes.
+/// Use this, not `==`, to decide whether to also store the caller's order: `NaN != NaN`.
+fn is_sorted_and_deduped(attributes: &[KeyValue]) -> bool {
+    attributes.windows(2).all(|pair| pair[0].key < pair[1].key)
 }
 
 fn sort_and_dedup(attributes: &[KeyValue]) -> Vec<KeyValue> {
@@ -933,6 +942,75 @@ mod tests {
             0,
             "count should reach 0 after eviction"
         );
+    }
+
+    #[test]
+    fn collection_exports_only_sorted_and_deduplicated_attributes() {
+        let expected: Vec<Vec<KeyValue>> = (0..20)
+            .map(|i| vec![KeyValue::new("a", i), KeyValue::new("b", i)])
+            .collect();
+        // Many sets, so picking an arbitrary key per tracker cannot pass by luck.
+        let new_measured_map = || {
+            let value_map = ValueMap::<Assign<i64>>::new((), 100, Arc::new(RandomState::new));
+            for i in 0..20 {
+                let unsorted_with_duplicates = [
+                    KeyValue::new("b", i),
+                    KeyValue::new("a", i),
+                    KeyValue::new("a", i),
+                ];
+                value_map.measure(i, &unsorted_with_duplicates);
+            }
+            value_map
+        };
+
+        let mut readonly = Vec::new();
+        new_measured_map().collect_readonly(&mut readonly, |attrs, _| attrs);
+        let mut reset = Vec::new();
+        new_measured_map().collect_and_reset(&mut reset, |attrs, _| attrs);
+        let mut drained = Vec::new();
+        new_measured_map().drain_and_reset(&mut drained, |attrs, _| attrs);
+
+        for exported in [readonly, reset, drained] {
+            assert_eq!(exported.len(), expected.len());
+            assert!(
+                exported.iter().all(|attrs| expected.contains(attrs)),
+                "exported non-canonical attributes: {exported:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nan_attribute_is_exported_once() {
+        let new_measured_map = || {
+            let value_map = ValueMap::<Assign<i64>>::new((), 100, Arc::new(RandomState::new));
+            value_map.measure(1, &[KeyValue::new("k", f64::NAN)]);
+            value_map
+        };
+
+        let mut readonly = Vec::new();
+        new_measured_map().collect_readonly(&mut readonly, |attrs, _| attrs);
+        let mut reset = Vec::new();
+        new_measured_map().collect_and_reset(&mut reset, |attrs, _| attrs);
+        let mut drained = Vec::new();
+        new_measured_map().drain_and_reset(&mut drained, |attrs, _| attrs);
+
+        assert_eq!(readonly.len(), 1);
+        assert_eq!(reset.len(), 1);
+        assert_eq!(drained.len(), 1);
+    }
+
+    #[cfg(feature = "experimental_metrics_bound_instruments")]
+    #[test]
+    fn evicting_unbound_nan_attribute_decrements_count_once() {
+        let value_map = ValueMap::<Assign<i64>>::new((), 100, Arc::new(RandomState::new));
+        let tracker = value_map
+            .bind(&[KeyValue::new("k", f64::NAN)])
+            .expect("trackers lock is not poisoned");
+        tracker.bound_count.fetch_sub(1, Ordering::Relaxed);
+
+        value_map.collect_and_reset(&mut Vec::new(), |attrs, _| attrs);
+
+        assert_eq!(value_map.count.load(Ordering::SeqCst), 0);
     }
 
     /// When the trackers `RwLock` is poisoned, `bind()` cannot safely insert or
