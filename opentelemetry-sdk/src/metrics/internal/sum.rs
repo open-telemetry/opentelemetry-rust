@@ -14,11 +14,11 @@ use super::{AttributeBuildHasher, SharedFactory};
 use super::{BoundMeasure, NoopBoundMeasure, TrackerEntry};
 use std::collections::hash_map::RandomState;
 
-struct Increment<T>
+pub(crate) struct Increment<T>
 where
     T: AtomicallyUpdate<T>,
 {
-    value: T::AtomicTracker,
+    pub(crate) value: T::AtomicTracker,
 }
 
 impl<T> Aggregator for Increment<T>
@@ -51,8 +51,8 @@ where
 /// overflow tracker. Either way, `call()` is a single atomic increment and a
 /// release store; no map lookup, no lock acquisition.
 #[cfg(feature = "experimental_metrics_bound_instruments")]
-struct BoundSumHandle<T: Number> {
-    tracker: Arc<TrackerEntry<Increment<T>>>,
+pub(crate) struct BoundSumHandle<T: Number> {
+    pub(crate) tracker: Arc<TrackerEntry<Increment<T>>>,
 }
 
 #[cfg(feature = "experimental_metrics_bound_instruments")]

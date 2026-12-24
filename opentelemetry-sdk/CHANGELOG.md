@@ -2,6 +2,22 @@
 
 ## vNext
 
+- Fix `ObservableCounter` and `ObservableUpDownCounter` keeping only the last
+  observation when several observations in one collection share an attribute
+  set. This happens when a View drops attributes, at the cardinality overflow
+  attribute set, and with duplicate instrument registrations. The observations
+  are now summed, as the spec requires for spatial reaggregation. Callbacks now
+  only update the aggregators of the reader that is collecting, so readers no
+  longer receive observations made for each other.
+  ([#2005](https://github.com/open-telemetry/opentelemetry-rust/issues/2005))
+- Fix a delta `ObservableCounter` reporting a negative or wrapped-around value,
+  or panicking the `PeriodicReader` thread in debug builds, when it observes a
+  smaller value than in the previous collection. That happens when
+  the observed counter resets, or when a source merged by a View or the
+  cardinality limit stops reporting. Like the Collector's `cumulativetodelta`
+  processor, the SDK now treats the decrease as a reset: that collection
+  reports no data point and the next one reports the increase from the new
+  value.
 - Fixed metric data points sometimes being exported with duplicate attribute
   keys, or with attributes in the caller's order instead of sorted order, when
   a measurement repeated a key or listed its attributes unsorted. Collection now
