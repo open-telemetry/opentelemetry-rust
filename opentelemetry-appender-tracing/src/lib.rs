@@ -162,6 +162,9 @@
 //!   (`TracingSpanAttributes`, `with_tracing_span_attributes`).
 //! - `experimental_metadata_attributes`: Adds source code metadata (`code.filepath`,
 //!   `code.filename`, `code.namespace`, `code.lineno`) as log record attributes.
+//! - `experimental_exception_cause_messages`: Adds the message of each source of
+//!   an error recorded as a tracing field, in order, as the
+//!   `exception.cause.messages` attribute.
 //!
 //!
 //! ## Limitations
