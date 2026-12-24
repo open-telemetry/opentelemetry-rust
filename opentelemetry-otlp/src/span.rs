@@ -206,8 +206,20 @@ mod tests {
     // tonic transport needs an active reactor to construct its channel.
     #[tokio::test]
     async fn build_with_default_transport() {
-        let result = SpanExporter::builder().build();
-        assert!(result.is_ok(), "build() should succeed: {:?}", result.err());
+        // Hold the `temp_env` lock so parallel tests that set these variables to
+        // invalid values don't cause this build to fail.
+        temp_env::with_vars_unset(
+            [
+                super::OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+                super::OTEL_EXPORTER_OTLP_TRACES_PROTOCOL,
+                crate::OTEL_EXPORTER_OTLP_ENDPOINT,
+                crate::OTEL_EXPORTER_OTLP_PROTOCOL,
+            ],
+            || {
+                let result = SpanExporter::builder().build();
+                assert!(result.is_ok(), "build() should succeed: {:?}", result.err());
+            },
+        );
     }
 
     /// Verifies that `SpanExporter::builder().build()` respects the
