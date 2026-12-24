@@ -158,22 +158,10 @@ pub(crate) struct HttpConfig {
 /// # }
 /// ```
 ///
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct HttpExporterBuilder {
     pub(crate) exporter_config: ExportConfig,
     pub(crate) http_config: HttpConfig,
-}
-
-impl Default for HttpExporterBuilder {
-    fn default() -> Self {
-        HttpExporterBuilder {
-            exporter_config: ExportConfig::default(),
-            http_config: HttpConfig {
-                headers: Some(default_headers()),
-                ..HttpConfig::default()
-            },
-        }
-    }
 }
 
 impl HttpExporterBuilder {
@@ -275,20 +263,15 @@ impl HttpExporterBuilder {
             )
         })?;
 
+        // Lowest to highest precedence: SDK defaults, environment variables,
+        // headers set through the builder.
         #[allow(clippy::mutable_key_type)] // http headers are not mutated
-        let mut headers: HashMap<HeaderName, HeaderValue> = self
-            .http_config
-            .headers
-            .take()
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(k, v)| {
-                Some((
-                    HeaderName::from_str(&k).ok()?,
-                    HeaderValue::from_str(&v).ok()?,
-                ))
-            })
-            .collect();
+        let mut headers: HashMap<HeaderName, HeaderValue> = HashMap::new();
+        for (k, v) in default_headers() {
+            if let (Ok(k), Ok(v)) = (HeaderName::from_str(&k), HeaderValue::from_str(&v)) {
+                headers.insert(k, v);
+            }
+        }
 
         // read headers from env var - signal specific env var is preferred over general
         if let Ok(input) =
@@ -296,6 +279,20 @@ impl HttpExporterBuilder {
         {
             add_header_from_string(&input, &mut headers);
         }
+
+        headers.extend(
+            self.http_config
+                .headers
+                .take()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(k, v)| {
+                    Some((
+                        HeaderName::from_str(&k).ok()?,
+                        HeaderValue::from_str(&v).ok()?,
+                    ))
+                }),
+        );
 
         let mut client = OtlpHttpClient::new(
             http_client,
@@ -1226,6 +1223,77 @@ mod tests {
                 .expect("headers should always be Some"),
             expected_headers,
         );
+    }
+
+    fn build_client_with_headers(
+        code_headers: &[(&str, &str)],
+    ) -> std::collections::HashMap<String, String> {
+        use export_body_tests::MockHttpClient;
+
+        let mut builder = HttpExporterBuilder::default().with_http_client(MockHttpClient);
+        if !code_headers.is_empty() {
+            builder = builder.with_headers(
+                code_headers
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            );
+        }
+        let client = builder
+            .build_client(
+                crate::OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+                "/v1/traces",
+                crate::OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
+                crate::OTEL_EXPORTER_OTLP_TRACES_HEADERS,
+                crate::OTEL_EXPORTER_OTLP_TRACES_COMPRESSION,
+                crate::OTEL_EXPORTER_OTLP_TRACES_PROTOCOL,
+            )
+            .unwrap();
+        client
+            .headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn test_headers_set_in_code_win_over_env() {
+        run_env_test(
+            vec![
+                (
+                    crate::OTEL_EXPORTER_OTLP_HEADERS,
+                    "authorization=from-env,k1=env",
+                ),
+                (
+                    crate::OTEL_EXPORTER_OTLP_TRACES_HEADERS,
+                    "authorization=from-signal-env,k2=env",
+                ),
+            ],
+            || {
+                let headers = build_client_with_headers(&[("Authorization", "from-code")]);
+                assert_eq!(headers["authorization"], "from-code");
+                // Env headers that code does not set are still sent.
+                assert_eq!(headers["k2"], "env");
+                assert!(!headers.contains_key("k1"));
+            },
+        );
+    }
+
+    #[test]
+    fn test_env_headers_win_over_default_user_agent() {
+        run_env_test(
+            vec![(crate::OTEL_EXPORTER_OTLP_HEADERS, "user-agent=from-env")],
+            || {
+                let headers = build_client_with_headers(&[]);
+                assert_eq!(headers["user-agent"], "from-env");
+            },
+        );
+        run_env_test(vec![], || {
+            let headers = build_client_with_headers(&[]);
+            assert!(headers["user-agent"].starts_with("OTel-OTLP-Exporter-Rust/"));
+            let headers = build_client_with_headers(&[("user-agent", "mine")]);
+            assert_eq!(headers["user-agent"], "mine");
+        });
     }
 
     #[test]
