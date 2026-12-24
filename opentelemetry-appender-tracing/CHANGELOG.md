@@ -2,6 +2,12 @@
 
 ## vNext
 
+- Fixes [#3797](https://github.com/open-telemetry/opentelemetry-rust/issues/3797):
+  Add `OpenTelemetryTracingBridgeBuilder::with_synthesized_event_names(bool)`
+  (defaults to `true` to preserve existing behavior). When set to `false`,
+  `tracing`'s synthesized `event <file>:<line>` default names are not exported
+  as OpenTelemetry `EventName`, and `Logger::event_enabled` receives `None`.
+
 - Fixes [#3543](https://github.com/open-telemetry/opentelemetry-rust/issues/3543):
   Event metadata is now always normalized when `experimental_metadata_attributes` 
   is enabled. In particular, when using the feature the underlying OTEL logger

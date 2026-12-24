@@ -99,7 +99,7 @@
 //!
 //! | `tracing`             | OpenTelemetry           | Notes                                                                                   |
 //! |-----------------------|-------------------------|-----------------------------------------------------------------------------------------|
-//! | name of the event     | `EventName`             | OpenTelemetry defines logs with name as Events, so every `tracing` Event is actually an OTel Event |
+//! | name of the event     | `EventName`             | By default (`with_synthesized_event_names(true)`), every `tracing` event name is exported. When opted into `OpenTelemetryTracingBridgeBuilder::with_synthesized_event_names(false)`, default `tracing`-synthesized `event <file>:<line>` names are omitted and only explicitly provided names are exported |
 //! | target                | `target`                | Groups logs from the same module/crate. At recording time, `target` is stored in a top-level field. But exporters treat this information as OpenTelemetry `InstrumentationScope` |
 //! | level of the event    | `Severity`, `SeverityText` |                                                                                         |
 //! | Fields                | `Attributes`            | Converted into OpenTelemetry log attributes. Field with "message" as key is specially treated and stored as `LogRecord::Body` |

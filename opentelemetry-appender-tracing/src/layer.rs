@@ -368,6 +368,7 @@ where
     // - `Some(Allowlist(set))` => copy only attributes whose keys are in `set`.
     #[cfg(feature = "experimental_span_attributes")]
     span_attributes: Option<TracingSpanAttributesInner>,
+    synthesized_event_names: bool,
 }
 
 impl<P, L> OpenTelemetryTracingBridge<P, L>
@@ -396,6 +397,7 @@ where
             _phantom: Default::default(),
             #[cfg(feature = "experimental_span_attributes")]
             span_attributes: None,
+            synthesized_event_names: true,
         }
     }
 
@@ -413,6 +415,7 @@ where
             _phantom: Default::default(),
             #[cfg(feature = "experimental_span_attributes")]
             span_attributes: None,
+            synthesized_event_names: true,
         }
     }
 }
@@ -426,6 +429,7 @@ where
     _phantom: std::marker::PhantomData<P>,
     #[cfg(feature = "experimental_span_attributes")]
     span_attributes: Option<TracingSpanAttributesInner>,
+    synthesized_event_names: bool,
 }
 
 impl<P, L> OpenTelemetryTracingBridgeBuilder<P, L>
@@ -455,14 +459,45 @@ where
         self
     }
 
+    /// Controls whether `tracing`'s synthesized default event names
+    /// (`"event <file>:<line>"`) are exported as OpenTelemetry `EventName`
+    /// and passed to [`Logger::event_enabled`].
+    ///
+    /// Defaults to `true` to preserve existing behavior and avoid inspecting
+    /// metadata on the default hot path.
+    ///
+    /// When set to `false`, synthesized default event names are omitted from
+    /// `EventName` and [`Logger::event_enabled`] receives `None`. Explicitly
+    /// named events (e.g., `error!(name: "my-event", ...)`) are unaffected.
+    pub fn with_synthesized_event_names(mut self, enabled: bool) -> Self {
+        self.synthesized_event_names = enabled;
+        self
+    }
+
     pub fn build(self) -> OpenTelemetryTracingBridge<P, L> {
         OpenTelemetryTracingBridge {
             logger: self.logger,
             _phantom: self._phantom,
             #[cfg(feature = "experimental_span_attributes")]
             span_attributes: self.span_attributes,
+            synthesized_event_names: self.synthesized_event_names,
         }
     }
+}
+
+/// Returns `true` if `metadata.name()` matches the default name synthesized by
+/// `tracing` macros when no explicit `name:` is given: `"event <file>:<line>"`.
+fn is_synthesized_event_name(metadata: &tracing::Metadata<'_>) -> bool {
+    let (Some(file), Some(line)) = (metadata.file(), metadata.line()) else {
+        return false;
+    };
+    metadata
+        .name()
+        .strip_prefix("event ")
+        .and_then(|rest| rest.strip_prefix(file))
+        .and_then(|rest| rest.strip_prefix(':'))
+        .and_then(|rest| rest.parse::<u32>().ok())
+        == Some(line)
 }
 
 impl<S, P, L> Layer<S> for OpenTelemetryTracingBridge<P, L>
@@ -487,8 +522,12 @@ where
 
         let severity = severity_of_level(metadata.level());
         let target = metadata.target();
-        let name = metadata.name();
-        if !self.logger.event_enabled(severity, target, Some(name)) {
+        let event_name = if self.synthesized_event_names || !is_synthesized_event_name(metadata) {
+            Some(metadata.name())
+        } else {
+            None
+        };
+        if !self.logger.event_enabled(severity, target, event_name) {
             // TODO: See if we need internal logs or track the count.
             return;
         }
@@ -499,7 +538,9 @@ where
         log_record.set_target(target.to_string());
         #[cfg(not(feature = "experimental_metadata_attributes"))]
         log_record.set_target(target);
-        log_record.set_event_name(name);
+        if let Some(event_name) = event_name {
+            log_record.set_event_name(event_name);
+        }
         log_record.set_severity_number(severity);
         log_record.set_severity_text(metadata.level().as_str());
 
@@ -819,15 +860,42 @@ mod tests {
             log.record.target().expect("target is expected").to_string(),
             "opentelemetry_appender_tracing::layer::tests"
         );
-        // Validate event name - tracing defaults to event followed source & line number
-        // Assert is doing "contains" check to avoid tests failing when line number changes.
-        // and also account for the fact that the module path is different on different platforms.
-        // Ex.: The path will be different on a Windows and Linux machine.
+        // Validate event name - by default tracing's synthesized `event <file>:<line>` is preserved
         assert!(log
             .record
             .event_name()
             .expect("event_name is expected")
             .contains("event opentelemetry-appender-tracing"),);
+
+        // When opted out via `with_synthesized_event_names(false)`, synthesized names are omitted
+        let subscriber = tracing_subscriber::registry().with(
+            layer::OpenTelemetryTracingBridge::builder(&logger_provider)
+                .with_synthesized_event_names(false)
+                .build(),
+        );
+        let _guard = tracing::subscriber::set_default(subscriber);
+        exporter.reset();
+        error!(
+            event_id = 20,
+            user_name = "otel",
+            user_email = "otel@opentelemetry.io"
+        );
+        assert!(logger_provider.force_flush().is_ok());
+        let exported_logs = exporter
+            .get_emitted_logs()
+            .expect("Logs are expected to be exported.");
+        assert_eq!(exported_logs.len(), 1);
+        assert_eq!(exported_logs[0].record.event_name(), None);
+
+        // Explicit names starting with "event " are still preserved
+        exporter.reset();
+        error!(name: "event custom", "message");
+        assert!(logger_provider.force_flush().is_ok());
+        let exported_logs = exporter
+            .get_emitted_logs()
+            .expect("Logs are expected to be exported.");
+        assert_eq!(exported_logs.len(), 1);
+        assert_eq!(exported_logs[0].record.event_name(), Some("event custom"));
     }
 
     #[test]
@@ -1165,12 +1233,12 @@ mod tests {
     #[derive(Debug)]
     struct LogProcessorWithIsEnabled {
         severity_level: Severity,
-        name: String,
+        name: Option<String>,
         target: String,
     }
 
     impl LogProcessorWithIsEnabled {
-        fn new(severity_level: Severity, name: String, target: String) -> Self {
+        fn new(severity_level: Severity, name: Option<String>, target: String) -> Self {
             LogProcessorWithIsEnabled {
                 severity_level,
                 name,
@@ -1188,10 +1256,7 @@ mod tests {
             // assert that passed in arguments are same as the ones set in the test.
             assert_eq!(self.severity_level, level);
             assert_eq!(self.target, target);
-            assert_eq!(
-                self.name,
-                name.expect("name is expected from tracing appender")
-            );
+            assert_eq!(self.name.as_deref(), name);
             true
         }
 
@@ -1210,7 +1275,7 @@ mod tests {
         let logger_provider = SdkLoggerProvider::builder()
             .with_log_processor(LogProcessorWithIsEnabled::new(
                 Severity::Error,
-                "my-event-name".to_string(),
+                Some("my-event-name".to_string()),
                 "my-system".to_string(),
             ))
             .build();
@@ -1224,6 +1289,158 @@ mod tests {
         // Name, Target and Severity are expected to be passed to the IsEnabled check
         // The validation is done in the LogProcessorWithIsEnabled struct.
         error!(name: "my-event-name", target: "my-system", event_id = 20, user_name = "otel", user_email = "otel@opentelemetry.io");
+    }
+
+    #[test]
+    fn is_enabled_without_explicit_name() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        #[derive(Debug)]
+        struct FilteringProcessor {
+            expect_name: Option<bool>,
+            allow: bool,
+            emitted: Arc<AtomicUsize>,
+        }
+
+        impl LogProcessor for FilteringProcessor {
+            fn emit(&self, _record: &mut SdkLogRecord, _scope: &InstrumentationScope) {
+                self.emitted.fetch_add(1, Ordering::SeqCst);
+            }
+
+            fn event_enabled(&self, level: Severity, target: &str, name: Option<&str>) -> bool {
+                assert_eq!(level, Severity::Error);
+                assert_eq!(target, "my-system");
+                match self.expect_name {
+                    Some(true) => assert!(name.is_some_and(|n| n.starts_with("event "))),
+                    Some(false) => assert_eq!(name, None),
+                    None => {}
+                }
+                self.allow
+            }
+
+            fn force_flush(&self) -> OTelSdkResult {
+                Ok(())
+            }
+
+            fn shutdown_with_timeout(&self, _timeout: std::time::Duration) -> OTelSdkResult {
+                Ok(())
+            }
+        }
+
+        // Default mode (with_synthesized_event_names(true)): receives Some("event <file>:<line>")
+        let emitted = Arc::new(AtomicUsize::new(0));
+        let logger_provider = SdkLoggerProvider::builder()
+            .with_log_processor(FilteringProcessor {
+                expect_name: Some(true),
+                allow: true,
+                emitted: Arc::clone(&emitted),
+            })
+            .build();
+        let subscriber = create_tracing_subscriber(&logger_provider);
+        tracing::subscriber::with_default(subscriber, || {
+            error!(target: "my-system", "plain log without explicit name");
+        });
+        assert_eq!(emitted.load(Ordering::SeqCst), 1);
+
+        // Opt-in mode (with_synthesized_event_names(false)): receives None and emits when allowed
+        let emitted = Arc::new(AtomicUsize::new(0));
+        let logger_provider = SdkLoggerProvider::builder()
+            .with_log_processor(FilteringProcessor {
+                expect_name: Some(false),
+                allow: true,
+                emitted: Arc::clone(&emitted),
+            })
+            .build();
+        let subscriber = tracing_subscriber::registry().with(
+            layer::OpenTelemetryTracingBridge::builder(&logger_provider)
+                .with_synthesized_event_names(false)
+                .build(),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            error!(target: "my-system", "plain log without explicit name");
+        });
+        assert_eq!(emitted.load(Ordering::SeqCst), 1);
+
+        // Opt-in mode: returning false from event_enabled prevents emission
+        let emitted = Arc::new(AtomicUsize::new(0));
+        let logger_provider = SdkLoggerProvider::builder()
+            .with_log_processor(FilteringProcessor {
+                expect_name: Some(false),
+                allow: false,
+                emitted: Arc::clone(&emitted),
+            })
+            .build();
+        let subscriber = tracing_subscriber::registry().with(
+            layer::OpenTelemetryTracingBridge::builder(&logger_provider)
+                .with_synthesized_event_names(false)
+                .build(),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            error!(target: "my-system", "filtered unnamed log");
+        });
+        assert_eq!(emitted.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn is_synthesized_event_name_edge_cases() {
+        struct DummyCallsite;
+        impl tracing_core::Callsite for DummyCallsite {
+            fn set_interest(&self, _: tracing_core::Interest) {}
+            fn metadata(&self) -> &tracing::Metadata<'_> {
+                unimplemented!()
+            }
+        }
+        static CS: DummyCallsite = DummyCallsite;
+        let make = |name: &'static str, file: Option<&'static str>, line: Option<u32>| {
+            let fields =
+                tracing_core::field::FieldSet::new(&[], tracing_core::callsite::Identifier(&CS));
+            tracing::Metadata::new(
+                name,
+                "target",
+                tracing_core::Level::ERROR,
+                file,
+                line,
+                None,
+                fields,
+                tracing_core::metadata::Kind::EVENT,
+            )
+        };
+        assert!(layer::is_synthesized_event_name(&make(
+            "event a.rs:42",
+            Some("a.rs"),
+            Some(42)
+        )));
+        assert!(!layer::is_synthesized_event_name(&make(
+            "event a.rs:42",
+            None,
+            Some(42)
+        )));
+        assert!(!layer::is_synthesized_event_name(&make(
+            "event a.rs:42",
+            Some("a.rs"),
+            None
+        )));
+        assert!(!layer::is_synthesized_event_name(&make(
+            "custom",
+            Some("a.rs"),
+            Some(42)
+        )));
+        assert!(!layer::is_synthesized_event_name(&make(
+            "event b.rs:42",
+            Some("a.rs"),
+            Some(42)
+        )));
+        assert!(!layer::is_synthesized_event_name(&make(
+            "event a.rs",
+            Some("a.rs"),
+            Some(42)
+        )));
+        assert!(!layer::is_synthesized_event_name(&make(
+            "event a.rs:99",
+            Some("a.rs"),
+            Some(42)
+        )));
     }
 
     #[test]
