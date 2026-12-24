@@ -195,6 +195,8 @@ pub struct LogRecord {
     /// as an event.
     ///
     /// \[Optional\].
+    ///
+    /// \[Since v1.5.0\]
     #[prost(string, tag = "12")]
     pub event_name: ::prost::alloc::string::String,
 }

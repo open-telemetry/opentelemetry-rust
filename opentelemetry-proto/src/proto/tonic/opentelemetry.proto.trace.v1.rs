@@ -71,7 +71,7 @@ pub struct ScopeSpans {
 }
 /// A Span represents a single operation performed by a single component of the system.
 ///
-/// The next available field id is 17.
+/// The next available field id is 18.
 #[cfg_attr(feature = "with-schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "with-serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "with-serde", serde(rename_all = "camelCase"))]
@@ -145,6 +145,8 @@ pub struct Span {
     /// Readers MUST NOT assume that bits 10-31 (22 most significant bits) will be zero.
     ///
     /// \[Optional\].
+    ///
+    /// \[Since v1.1.0\]
     #[prost(fixed32, tag = "16")]
     pub flags: u32,
     /// A description of the span's operation.
@@ -196,13 +198,13 @@ pub struct Span {
     )]
     pub end_time_unix_nano: u64,
     /// A collection of key/value pairs. Note, global attributes
-    /// like server name can be set using the resource API. Examples of attributes:
+    /// like service name can be set using the resource API. Examples of attributes:
     ///
     /// ```text
-    /// "/http/user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/71.0.3578.98 Safari/537.36"
-    /// "/http/server_latency": 300
-    /// "example.com/myattribute": true
-    /// "example.com/score": 10.239
+    /// "user_agent.original": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/71.0.3578.98 Safari/537.36"
+    /// "http.response.status_code": 200
+    /// "com.example.myattribute": true
+    /// "com.example.score": 10.239
     /// ```
     ///
     /// Attribute keys MUST be unique (it is not allowed to have more than one
@@ -234,6 +236,19 @@ pub struct Span {
     /// span's status code is unset, i.e. assume STATUS_CODE_UNSET (code = 0).
     #[prost(message, optional, tag = "15")]
     pub status: ::core::option::Option<Status>,
+    /// type identifies the semantic convention definition this span follows,
+    /// for example "http.client.request" or "gen_ai.client.inference".
+    /// Unlike name, type is low-cardinality and stable across instances.
+    /// An empty value means the span does not follow a known definition or
+    /// the instrumentation does not yet populate it.
+    ///
+    /// \[Optional\].
+    ///
+    /// Status: \[Development\]
+    ///
+    /// \[Since v1.12.0\]
+    #[prost(string, tag = "17")]
+    pub r#type: ::prost::alloc::string::String,
 }
 /// Nested message and enum types in `Span`.
 pub mod span {
@@ -335,6 +350,8 @@ pub mod span {
         /// When creating new spans, bits 10-31 (most-significant 22-bits) MUST be zero.
         ///
         /// \[Optional\].
+        ///
+        /// \[Since v1.1.0\]
         #[prost(fixed32, tag = "6")]
         pub flags: u32,
     }
@@ -486,6 +503,8 @@ pub mod status {
 /// OpenTelemetry protocol.  Older Span producers do not set this
 /// field, consequently consumers should not rely on the absence of a
 /// particular flag bit to indicate the presence of a particular feature.
+///
+/// \[Since v1.1.0\]
 #[cfg_attr(feature = "with-schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "with-serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "with-serde", serde(rename_all = "camelCase"))]
@@ -500,7 +519,10 @@ pub enum SpanFlags {
     /// Bits 8 and 9 are used to indicate that the parent span or link span is remote.
     /// Bit 8 (`HAS_IS_REMOTE`) indicates whether the value is known.
     /// Bit 9 (`IS_REMOTE`) indicates whether the span or link is remote.
+    ///
+    /// \[Since v1.2.0\]
     ContextHasIsRemoteMask = 256,
+    /// \[Since v1.2.0\]
     ContextIsRemoteMask = 512,
 }
 impl SpanFlags {

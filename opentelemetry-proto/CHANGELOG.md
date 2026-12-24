@@ -2,6 +2,7 @@
 
 ## vNext
 
+- Update OTLP protobuf definitions to [v1.12.0](https://github.com/open-telemetry/opentelemetry-proto/releases/tag/v1.12.0). This adds the `type` field to `Span` and includes breaking changes to the `v1development` profiles messages.
 - **Bug fix**: OTLP span, link, and log record `flags` now carry only the W3C-defined
   trace flags (`sampled`, `random-trace-id`); propagator-private bits such as the B3
   propagator's deferred marker are no longer exported
