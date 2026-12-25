@@ -534,8 +534,9 @@ mod tests {
             );
         };
 
-        // If users didn't provide a resource and there isn't a env var set. Use default one.
-        temp_env::with_var_unset("OTEL_RESOURCE_ATTRIBUTES", || {
+        // If users didn't provide a resource and neither OTEL_RESOURCE_ATTRIBUTES nor
+        // OTEL_SERVICE_NAME is set, use the default one.
+        temp_env::with_vars_unset(["OTEL_RESOURCE_ATTRIBUTES", "OTEL_SERVICE_NAME"], || {
             let reader = TestMetricReader::new();
             let default_meter_provider = super::SdkMeterProvider::builder()
                 .with_reader(reader)
@@ -566,9 +567,14 @@ mod tests {
         assert_resource(&custom_meter_provider, SERVICE_NAME, Some("test_service"));
         assert_eq!(custom_meter_provider.inner.pipes.0[0].resource.len(), 1);
 
-        temp_env::with_var(
-            "OTEL_RESOURCE_ATTRIBUTES",
-            Some("key1=value1, k2, k3=value2"),
+        temp_env::with_vars(
+            [
+                (
+                    "OTEL_RESOURCE_ATTRIBUTES",
+                    Some("key1=value1, k2, k3=value2"),
+                ),
+                ("OTEL_SERVICE_NAME", None),
+            ],
             || {
                 // If `OTEL_RESOURCE_ATTRIBUTES` is set, read them automatically
                 let reader3 = TestMetricReader::new();
@@ -593,9 +599,14 @@ mod tests {
         );
 
         // When `OTEL_RESOURCE_ATTRIBUTES` is set and also user provided config
-        temp_env::with_var(
-            "OTEL_RESOURCE_ATTRIBUTES",
-            Some("my-custom-key=env-val,k2=value2"),
+        temp_env::with_vars(
+            [
+                (
+                    "OTEL_RESOURCE_ATTRIBUTES",
+                    Some("my-custom-key=env-val,k2=value2"),
+                ),
+                ("OTEL_SERVICE_NAME", None),
+            ],
             || {
                 let reader4 = TestMetricReader::new();
                 let user_provided_resource_config_provider = super::SdkMeterProvider::builder()
