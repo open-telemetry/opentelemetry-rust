@@ -2,6 +2,11 @@
 
 ## vNext
 
+- Fixed metric data points sometimes being exported with duplicate attribute
+  keys, or with attributes in the caller's order instead of sorted order, when
+  a measurement repeated a key or listed its attributes unsorted. Collection now
+  always exports the deduplicated, sorted attribute set.
+
 - `Resource::builder()` now gives `OTEL_SERVICE_NAME` precedence over
   `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, as the Resource SDK
   specification and the crate documentation require. Previously the value from

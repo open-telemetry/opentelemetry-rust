@@ -7,9 +7,9 @@
 //!
 #![cfg(unix)]
 
+mod common;
+
 use anyhow::{Ok, Result};
-use ctor::dtor;
-use integration_test_runner::test_utils;
 use opentelemetry::KeyValue;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use std::time::Duration;
@@ -137,14 +137,4 @@ mod metrictests {
 
         Ok(())
     }
-}
-
-///
-/// Make sure we stop the collector container, otherwise it will sit around hogging our
-/// ports and subsequent test runs will fail.
-///
-#[dtor]
-fn shutdown() {
-    println!("metrics::shutdown");
-    test_utils::stop_collector_container();
 }
