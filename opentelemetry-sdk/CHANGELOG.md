@@ -26,6 +26,7 @@
   removed and the first export happens after one interval, matching the
   thread-based processors.
   ([#3897](https://github.com/open-telemetry/opentelemetry-rust/issues/3897))
+- Avoid panicking and re-entrant export deadlocks in `SimpleLogProcessor::emit` and `SimpleSpanProcessor::on_end` during thread-local storage (TLS) teardown ([#3921](https://github.com/open-telemetry/opentelemetry-rust/issues/3921)).
 - Improved metrics measurement performance by speeding up attribute set
   lookups (faster `KeyValue` equality and boxed attribute keys).
   ([#3787](https://github.com/open-telemetry/opentelemetry-rust/pull/3787))
