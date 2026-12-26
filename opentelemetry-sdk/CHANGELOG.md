@@ -17,6 +17,12 @@
   reader, `OTEL_METRIC_EXPORT_TIMEOUT=0` is now interpreted as no timeout, as
   the specification requires, instead of timing out every export immediately.
   ([#3902](https://github.com/open-telemetry/opentelemetry-rust/pull/3902))
+- **Breaking:** `trace::SpanData` is now `#[non_exhaustive]` and can no longer
+  be constructed with a struct literal outside this crate. Its fields remain
+  public; start from `Span::exported_data()` (or
+  `testing::trace::new_test_export_span_data()` in tests) and assign fields.
+  ([#3924](https://github.com/open-telemetry/opentelemetry-rust/pull/3924))
+
 - Fix `Span::set_status` keeping an earlier `Status::Error` when a later one
   has a description that sorts first alphabetically. The latest error is now
   recorded; `Ok` stays final and `Unset` is still ignored.

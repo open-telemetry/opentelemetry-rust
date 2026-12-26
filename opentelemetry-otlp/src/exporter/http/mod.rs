@@ -1530,36 +1530,23 @@ mod tests {
         }
 
         fn create_test_span_data() -> opentelemetry_sdk::trace::SpanData {
-            use opentelemetry::trace::Status;
-            use opentelemetry::trace::{
-                SpanContext, SpanId, SpanKind, TraceFlags, TraceId, TraceState,
-            };
-            use opentelemetry_sdk::trace::{SpanData, SpanEvents, SpanLinks};
+            use opentelemetry::trace::{SpanContext, SpanId, TraceFlags, TraceId, TraceState};
+            use opentelemetry_sdk::testing::trace::new_test_export_span_data;
             use std::borrow::Cow;
             use std::time::{Duration, SystemTime};
 
-            let span_context = SpanContext::new(
+            let mut span_data = new_test_export_span_data();
+            span_data.span_context = SpanContext::new(
                 TraceId::from(123),
                 SpanId::from(456),
                 TraceFlags::default(),
                 false,
                 TraceState::default(),
             );
-            SpanData {
-                span_context,
-                parent_span_id: SpanId::from(0),
-                parent_span_is_remote: false,
-                span_kind: SpanKind::Internal,
-                name: Cow::Borrowed("test_span"),
-                start_time: SystemTime::UNIX_EPOCH,
-                end_time: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
-                attributes: vec![],
-                dropped_attributes_count: 0,
-                events: SpanEvents::default(),
-                links: SpanLinks::default(),
-                status: Status::Unset,
-                instrumentation_scope: opentelemetry::InstrumentationScope::default(),
-            }
+            span_data.name = Cow::Borrowed("test_span");
+            span_data.start_time = SystemTime::UNIX_EPOCH;
+            span_data.end_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+            span_data
         }
 
         #[cfg(all(feature = "trace", feature = "http-proto"))]
