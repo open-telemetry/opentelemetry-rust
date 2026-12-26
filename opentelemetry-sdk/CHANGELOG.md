@@ -2,9 +2,11 @@
 
 ## vNext
 
-- Avoid panicking and re-entrant export deadlocks in `SimpleLogProcessor::emit`
-  and `SimpleSpanProcessor::on_end` during thread-local storage (TLS) teardown
-  ([#3921](https://github.com/open-telemetry/opentelemetry-rust/issues/3921)).
+- Fixed metric data points sometimes being exported with duplicate attribute
+  keys, or with attributes in the caller's order instead of sorted order, when
+  a measurement repeated a key or listed its attributes unsorted. Collection now
+  always exports the deduplicated, sorted attribute set.
+
 - `Resource::builder()` now gives `OTEL_SERVICE_NAME` precedence over
   `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, as the Resource SDK
   specification and the crate documentation require. Previously the value from
@@ -24,6 +26,7 @@
   removed and the first export happens after one interval, matching the
   thread-based processors.
   ([#3897](https://github.com/open-telemetry/opentelemetry-rust/issues/3897))
+- Avoid panicking and re-entrant export deadlocks in `SimpleLogProcessor::emit` and `SimpleSpanProcessor::on_end` during thread-local storage (TLS) teardown ([#3921](https://github.com/open-telemetry/opentelemetry-rust/issues/3921)).
 - Improved metrics measurement performance by speeding up attribute set
   lookups (faster `KeyValue` equality and boxed attribute keys).
   ([#3787](https://github.com/open-telemetry/opentelemetry-rust/pull/3787))
