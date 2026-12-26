@@ -1,7 +1,8 @@
 #![cfg(unix)]
 
+mod common;
+
 use anyhow::Result;
-use ctor::dtor;
 use integration_test_runner::test_utils;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_otlp::LogExporter;
@@ -368,12 +369,4 @@ mod logtests {
     pub async fn logs_simple_tokio_current() -> Result<()> {
         logs_tokio_helper(true, false, false).await
     }
-}
-///
-/// Make sure we stop the collector container, otherwise it will sit around hogging our
-/// ports and subsequent test runs will fail.
-///
-#[dtor]
-fn shutdown() {
-    test_utils::stop_collector_container();
 }
