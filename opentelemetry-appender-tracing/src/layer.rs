@@ -491,13 +491,18 @@ fn is_synthesized_event_name(metadata: &tracing::Metadata<'_>) -> bool {
     let (Some(file), Some(line)) = (metadata.file(), metadata.line()) else {
         return false;
     };
-    metadata
+    let Some(line_str) = metadata
         .name()
         .strip_prefix("event ")
         .and_then(|rest| rest.strip_prefix(file))
         .and_then(|rest| rest.strip_prefix(':'))
-        .and_then(|rest| rest.parse::<u32>().ok())
-        == Some(line)
+    else {
+        return false;
+    };
+    // Match only canonical decimal formatting from `line!()` (reject `+42`, `042`, etc.).
+    (line_str == "0"
+        || (!line_str.starts_with('0') && line_str.bytes().all(|b| b.is_ascii_digit())))
+        && line_str.parse::<u32>().ok() == Some(line)
 }
 
 impl<S, P, L> Layer<S> for OpenTelemetryTracingBridge<P, L>
@@ -1233,12 +1238,12 @@ mod tests {
     #[derive(Debug)]
     struct LogProcessorWithIsEnabled {
         severity_level: Severity,
-        name: Option<String>,
+        name: String,
         target: String,
     }
 
     impl LogProcessorWithIsEnabled {
-        fn new(severity_level: Severity, name: Option<String>, target: String) -> Self {
+        fn new(severity_level: Severity, name: String, target: String) -> Self {
             LogProcessorWithIsEnabled {
                 severity_level,
                 name,
@@ -1256,7 +1261,10 @@ mod tests {
             // assert that passed in arguments are same as the ones set in the test.
             assert_eq!(self.severity_level, level);
             assert_eq!(self.target, target);
-            assert_eq!(self.name.as_deref(), name);
+            assert_eq!(
+                self.name,
+                name.expect("name is expected from tracing appender")
+            );
             true
         }
 
@@ -1275,7 +1283,7 @@ mod tests {
         let logger_provider = SdkLoggerProvider::builder()
             .with_log_processor(LogProcessorWithIsEnabled::new(
                 Severity::Error,
-                Some("my-event-name".to_string()),
+                "my-event-name".to_string(),
                 "my-system".to_string(),
             ))
             .build();
@@ -1298,7 +1306,8 @@ mod tests {
 
         #[derive(Debug)]
         struct FilteringProcessor {
-            expect_name: Option<bool>,
+            expected_name: Option<&'static str>,
+            expect_synthesized_prefix: bool,
             allow: bool,
             emitted: Arc<AtomicUsize>,
         }
@@ -1311,10 +1320,10 @@ mod tests {
             fn event_enabled(&self, level: Severity, target: &str, name: Option<&str>) -> bool {
                 assert_eq!(level, Severity::Error);
                 assert_eq!(target, "my-system");
-                match self.expect_name {
-                    Some(true) => assert!(name.is_some_and(|n| n.starts_with("event "))),
-                    Some(false) => assert_eq!(name, None),
-                    None => {}
+                if self.expect_synthesized_prefix {
+                    assert!(name.is_some_and(|n| n.starts_with("event ")));
+                } else {
+                    assert_eq!(name, self.expected_name);
                 }
                 self.allow
             }
@@ -1332,7 +1341,8 @@ mod tests {
         let emitted = Arc::new(AtomicUsize::new(0));
         let logger_provider = SdkLoggerProvider::builder()
             .with_log_processor(FilteringProcessor {
-                expect_name: Some(true),
+                expected_name: None,
+                expect_synthesized_prefix: true,
                 allow: true,
                 emitted: Arc::clone(&emitted),
             })
@@ -1347,7 +1357,8 @@ mod tests {
         let emitted = Arc::new(AtomicUsize::new(0));
         let logger_provider = SdkLoggerProvider::builder()
             .with_log_processor(FilteringProcessor {
-                expect_name: Some(false),
+                expected_name: None,
+                expect_synthesized_prefix: false,
                 allow: true,
                 emitted: Arc::clone(&emitted),
             })
@@ -1362,11 +1373,32 @@ mod tests {
         });
         assert_eq!(emitted.load(Ordering::SeqCst), 1);
 
+        // Opt-in mode: explicit name starting with "event " is still passed through
+        let emitted = Arc::new(AtomicUsize::new(0));
+        let logger_provider = SdkLoggerProvider::builder()
+            .with_log_processor(FilteringProcessor {
+                expected_name: Some("event custom"),
+                expect_synthesized_prefix: false,
+                allow: true,
+                emitted: Arc::clone(&emitted),
+            })
+            .build();
+        let subscriber = tracing_subscriber::registry().with(
+            layer::OpenTelemetryTracingBridge::builder(&logger_provider)
+                .with_synthesized_event_names(false)
+                .build(),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            error!(name: "event custom", target: "my-system", "explicit name");
+        });
+        assert_eq!(emitted.load(Ordering::SeqCst), 1);
+
         // Opt-in mode: returning false from event_enabled prevents emission
         let emitted = Arc::new(AtomicUsize::new(0));
         let logger_provider = SdkLoggerProvider::builder()
             .with_log_processor(FilteringProcessor {
-                expect_name: Some(false),
+                expected_name: None,
+                expect_synthesized_prefix: false,
                 allow: false,
                 emitted: Arc::clone(&emitted),
             })
@@ -1440,6 +1472,21 @@ mod tests {
             "event a.rs:99",
             Some("a.rs"),
             Some(42)
+        )));
+        assert!(!layer::is_synthesized_event_name(&make(
+            "event a.rs:+42",
+            Some("a.rs"),
+            Some(42)
+        )));
+        assert!(!layer::is_synthesized_event_name(&make(
+            "event a.rs:042",
+            Some("a.rs"),
+            Some(42)
+        )));
+        assert!(layer::is_synthesized_event_name(&make(
+            "event a.rs:0",
+            Some("a.rs"),
+            Some(0)
         )));
     }
 
