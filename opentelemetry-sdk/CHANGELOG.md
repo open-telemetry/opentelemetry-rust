@@ -2,6 +2,13 @@
 
 ## vNext
 
+- `periodic_reader_with_async_runtime::PeriodicReader` now spawns its background
+  worker when the reader is built instead of when the meter provider is built.
+  The worker therefore runs on the async runtime that is ambient at reader
+  construction, where the `runtime` argument is supplied, instead of capturing
+  whichever runtime is ambient at provider construction, which could deadlock or
+  panic when the two contexts differed.
+  ([#3601](https://github.com/open-telemetry/opentelemetry-rust/issues/3601))
 - Fixed metric data points sometimes being exported with duplicate attribute
   keys, or with attributes in the caller's order instead of sorted order, when
   a measurement repeated a key or listed its attributes unsorted. Collection now
