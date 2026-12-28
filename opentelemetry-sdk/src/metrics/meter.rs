@@ -4,9 +4,9 @@ use std::{borrow::Cow, sync::Arc};
 
 use opentelemetry::{
     metrics::{
-        AsyncInstrumentBuilder, Counter, Gauge, Histogram, HistogramBuilder, InstrumentBuilder,
-        InstrumentProvider, ObservableCounter, ObservableGauge, ObservableUpDownCounter,
-        UpDownCounter,
+        AsyncInstrumentBuilder, Callback, Counter, Gauge, Histogram, HistogramBuilder,
+        InstrumentBuilder, InstrumentProvider, ObservableCounter, ObservableGauge,
+        ObservableUpDownCounter, UpDownCounter,
     },
     otel_error, InstrumentationScope,
 };
@@ -15,7 +15,7 @@ use crate::metrics::{
     error::{MetricError, MetricResult},
     instrument::{Instrument, InstrumentKind, Observable, ResolvedMeasures},
     internal::{self, Number},
-    pipeline::{Pipelines, Resolver},
+    pipeline::{PipelineMeasures, Pipelines, Resolver},
 };
 
 use super::noop::NoopSyncInstrument;
@@ -50,7 +50,6 @@ pub(crate) const INSTRUMENT_UNIT_INVALID_CHAR: &str = "characters in unit must b
 /// [Meter API]: opentelemetry::metrics::Meter
 pub(crate) struct SdkMeter {
     scope: InstrumentationScope,
-    pipes: Arc<Pipelines>,
     u64_resolver: Resolver<u64>,
     i64_resolver: Resolver<i64>,
     f64_resolver: Resolver<f64>,
@@ -62,7 +61,6 @@ impl SdkMeter {
 
         SdkMeter {
             scope,
-            pipes: Arc::clone(&pipes),
             u64_resolver: Resolver::new(Arc::clone(&pipes), Arc::clone(&view_cache)),
             i64_resolver: Resolver::new(Arc::clone(&pipes), Arc::clone(&view_cache)),
             f64_resolver: Resolver::new(pipes, view_cache),
@@ -132,15 +130,14 @@ impl SdkMeter {
             return ObservableCounter::new();
         }
 
-        match resolver.measures(
+        match resolver.measures_by_pipeline(
             InstrumentKind::ObservableCounter,
             builder.name.clone(),
             builder.description,
             builder.unit,
-            None,
         ) {
-            Ok(ms) => {
-                if ms.is_empty() {
+            Ok(pipeline_measures) => {
+                if pipeline_measures.is_empty() {
                     otel_error!(
                         name: "InstrumentCreationFailed",
                         meter_name = self.scope.name(),
@@ -150,13 +147,7 @@ impl SdkMeter {
                     return ObservableCounter::new();
                 }
 
-                let observable = Arc::new(Observable::new(ms));
-
-                for callback in builder.callbacks {
-                    let cb_inst = Arc::clone(&observable);
-                    self.pipes
-                        .register_callback(move || callback(cb_inst.as_ref()));
-                }
+                register_observable_callbacks(pipeline_measures, builder.callbacks);
 
                 ObservableCounter::new()
             }
@@ -191,15 +182,14 @@ impl SdkMeter {
             return ObservableUpDownCounter::new();
         }
 
-        match resolver.measures(
+        match resolver.measures_by_pipeline(
             InstrumentKind::ObservableUpDownCounter,
             builder.name.clone(),
             builder.description,
             builder.unit,
-            None,
         ) {
-            Ok(ms) => {
-                if ms.is_empty() {
+            Ok(pipeline_measures) => {
+                if pipeline_measures.is_empty() {
                     otel_error!(
                         name: "InstrumentCreationFailed",
                         meter_name = self.scope.name(),
@@ -209,13 +199,7 @@ impl SdkMeter {
                     return ObservableUpDownCounter::new();
                 }
 
-                let observable = Arc::new(Observable::new(ms));
-
-                for callback in builder.callbacks {
-                    let cb_inst = Arc::clone(&observable);
-                    self.pipes
-                        .register_callback(move || callback(cb_inst.as_ref()));
-                }
+                register_observable_callbacks(pipeline_measures, builder.callbacks);
 
                 ObservableUpDownCounter::new()
             }
@@ -250,15 +234,14 @@ impl SdkMeter {
             return ObservableGauge::new();
         }
 
-        match resolver.measures(
+        match resolver.measures_by_pipeline(
             InstrumentKind::ObservableGauge,
             builder.name.clone(),
             builder.description,
             builder.unit,
-            None,
         ) {
-            Ok(ms) => {
-                if ms.is_empty() {
+            Ok(pipeline_measures) => {
+                if pipeline_measures.is_empty() {
                     otel_error!(
                         name: "InstrumentCreationFailed",
                         meter_name = self.scope.name(),
@@ -268,13 +251,7 @@ impl SdkMeter {
                     return ObservableGauge::new();
                 }
 
-                let observable = Arc::new(Observable::new(ms));
-
-                for callback in builder.callbacks {
-                    let cb_inst = Arc::clone(&observable);
-                    self.pipes
-                        .register_callback(move || callback(cb_inst.as_ref()));
-                }
+                register_observable_callbacks(pipeline_measures, builder.callbacks);
 
                 ObservableGauge::new()
             }
@@ -630,6 +607,24 @@ impl fmt::Debug for SdkMeter {
     }
 }
 
+/// Registers the callbacks with each pipeline, observing only into that
+/// pipeline's measures because every pipeline runs them on its own collection.
+fn register_observable_callbacks<T: Number>(
+    pipeline_measures: Vec<PipelineMeasures<T>>,
+    callbacks: Vec<Callback<T>>,
+) {
+    let callbacks: Vec<Arc<Callback<T>>> = callbacks.into_iter().map(Arc::new).collect();
+
+    for (pipeline, measures) in pipeline_measures {
+        let observable = Arc::new(Observable::new(measures));
+        for callback in &callbacks {
+            let callback = Arc::clone(callback);
+            let observable = Arc::clone(&observable);
+            pipeline.add_callback(Arc::new(move || callback(observable.as_ref())));
+        }
+    }
+}
+
 /// Provides all OpenTelemetry instruments.
 struct InstrumentResolver<'a, T> {
     meter: &'a SdkMeter,
@@ -667,15 +662,35 @@ where
         unit: Option<Cow<'static, str>>,
         boundaries: Option<Vec<f64>>,
     ) -> MetricResult<Vec<Arc<dyn internal::Measure<T>>>> {
-        let inst = Instrument {
+        let inst = self.instrument(kind, name, description, unit);
+        self.resolve.measures(inst, boundaries)
+    }
+
+    fn measures_by_pipeline(
+        &self,
+        kind: InstrumentKind,
+        name: Cow<'static, str>,
+        description: Option<Cow<'static, str>>,
+        unit: Option<Cow<'static, str>>,
+    ) -> MetricResult<Vec<PipelineMeasures<T>>> {
+        let inst = self.instrument(kind, name, description, unit);
+        self.resolve.measures_by_pipeline(inst, None)
+    }
+
+    fn instrument(
+        &self,
+        kind: InstrumentKind,
+        name: Cow<'static, str>,
+        description: Option<Cow<'static, str>>,
+        unit: Option<Cow<'static, str>>,
+    ) -> Instrument {
+        Instrument {
             name,
             description: description.unwrap_or_default(),
             unit: unit.unwrap_or_default(),
             kind,
             scope: self.meter.scope.clone(),
-        };
-
-        self.resolve.measures(inst, boundaries)
+        }
     }
 }
 

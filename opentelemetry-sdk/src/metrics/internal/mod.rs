@@ -402,11 +402,12 @@ where
     }
 
     /// Iterate through all attribute sets, populate `DataPoints` and reset by draining the map.
+    /// Attribute sets for which `map_fn` returns `None` produce no data point.
     /// This is used for asynchronous instruments (Observable/PrecomputedSum) in both Delta and
     /// Cumulative temporality modes, where map clearing is needed for staleness detection.
     pub(crate) fn drain_and_reset<Res, MapFn>(&self, dest: &mut Vec<Res>, mut map_fn: MapFn)
     where
-        MapFn: FnMut(Vec<KeyValue>, A) -> Res,
+        MapFn: FnMut(Vec<KeyValue>, A) -> Option<Res>,
     {
         prepare_data(dest, self.count.load(Ordering::SeqCst));
         if self
@@ -414,7 +415,7 @@ where
             .has_been_updated
             .swap(false, Ordering::AcqRel)
         {
-            dest.push(map_fn(
+            dest.extend(map_fn(
                 vec![],
                 self.no_attribute_tracker
                     .aggregator
@@ -437,7 +438,7 @@ where
             .into_iter()
             .filter(|(attrs, _)| is_sorted_and_deduped(attrs))
         {
-            dest.push(map_fn(
+            dest.extend(map_fn(
                 attrs.into_vec(),
                 tracker.aggregator.clone_and_reset(&self.config),
             ));
@@ -968,7 +969,7 @@ mod tests {
         let mut reset = Vec::new();
         new_measured_map().collect_and_reset(&mut reset, |attrs, _| attrs);
         let mut drained = Vec::new();
-        new_measured_map().drain_and_reset(&mut drained, |attrs, _| attrs);
+        new_measured_map().drain_and_reset(&mut drained, |attrs, _| Some(attrs));
 
         for exported in [readonly, reset, drained] {
             assert_eq!(exported.len(), expected.len());
@@ -992,7 +993,7 @@ mod tests {
         let mut reset = Vec::new();
         new_measured_map().collect_and_reset(&mut reset, |attrs, _| attrs);
         let mut drained = Vec::new();
-        new_measured_map().drain_and_reset(&mut drained, |attrs, _| attrs);
+        new_measured_map().drain_and_reset(&mut drained, |attrs, _| Some(attrs));
 
         assert_eq!(readonly.len(), 1);
         assert_eq!(reset.len(), 1);
