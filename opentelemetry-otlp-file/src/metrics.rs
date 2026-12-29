@@ -8,12 +8,12 @@ use opentelemetry::otel_warn;
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
 use opentelemetry_proto::tonic::metrics::v1::MetricsData;
 use opentelemetry_sdk::error::OTelSdkResult;
+use opentelemetry_sdk::metrics::Temporality;
 use opentelemetry_sdk::metrics::data::ResourceMetrics;
 use opentelemetry_sdk::metrics::exporter::PushMetricExporter;
-use opentelemetry_sdk::metrics::Temporality;
 
-use crate::output::{JsonLinesWriter, OutputStream};
 use crate::ExporterBuildError;
+use crate::output::{JsonLinesWriter, OutputStream};
 
 const OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: &str =
     "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE";
@@ -168,15 +168,15 @@ impl PushMetricExporter for MetricExporter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::tests::{read_lines, SharedBuffer};
+    use crate::output::tests::{SharedBuffer, read_lines};
     use futures_executor::block_on;
-    use opentelemetry::metrics::MeterProvider as _;
     use opentelemetry::KeyValue;
+    use opentelemetry::metrics::MeterProvider as _;
     use opentelemetry_proto::tonic::metrics::v1::{metric, number_data_point};
+    use opentelemetry_sdk::Resource;
     use opentelemetry_sdk::error::OTelSdkError;
     use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
-    use opentelemetry_sdk::Resource;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     fn resolve_with_env(value: Option<&str>, configured: Option<Temporality>) -> Temporality {
         temp_env::with_var(
@@ -315,11 +315,13 @@ mod tests {
         let order_value = &metric(&line, "order.value")["histogram"]["dataPoints"][0];
         assert_eq!(order_value["count"], "1");
         assert_eq!(order_value["sum"], 12.5);
-        assert!(order_value["bucketCounts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(Value::is_string));
+        assert!(
+            order_value["bucketCounts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(Value::is_string)
+        );
     }
 
     #[test]

@@ -6,12 +6,12 @@ use std::time::Duration;
 use opentelemetry_proto::tonic::trace::v1::TracesData;
 use opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema;
 use opentelemetry_proto::transform::trace::tonic::group_spans_by_resource_and_scope;
+use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::trace::SpanData;
-use opentelemetry_sdk::Resource;
 
-use crate::output::{JsonLinesWriter, OutputStream};
 use crate::ExporterBuildError;
+use crate::output::{JsonLinesWriter, OutputStream};
 
 /// Builder for [`SpanExporter`].
 #[derive(Debug, Default)]
@@ -118,7 +118,7 @@ impl opentelemetry_sdk::trace::SpanExporter for SpanExporter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::tests::{read_lines, SharedBuffer};
+    use crate::output::tests::{SharedBuffer, read_lines};
     use futures_executor::block_on;
     use opentelemetry::trace::{
         SpanContext, SpanId, SpanKind, Status, TraceContextExt as _, TraceFlags, TraceId,
@@ -128,7 +128,7 @@ mod tests {
     use opentelemetry_proto::tonic::common::v1::any_value;
     use opentelemetry_sdk::error::OTelSdkError;
     use opentelemetry_sdk::trace::{SdkTracerProvider, SpanEvents, SpanExporter as _, SpanLinks};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     use std::borrow::Cow;
     use std::time::{Duration, SystemTime};
 

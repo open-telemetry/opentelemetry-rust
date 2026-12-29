@@ -4,15 +4,15 @@ use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::trace::{Span, SpanKind, Tracer};
 use opentelemetry_otlp::{WithExportConfig, WithTonicConfig};
 use opentelemetry_proto::tonic::collector::trace::v1::{
-    trace_service_server::{TraceService, TraceServiceServer},
     ExportTraceServiceRequest, ExportTraceServiceResponse,
+    trace_service_server::{TraceService, TraceServiceServer},
 };
 use std::{net::SocketAddr, sync::Mutex, time::Duration};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::TcpListenerStream;
 #[cfg(feature = "gzip-tonic")]
 use tonic::codec::CompressionEncoding;
-use tonic::transport::{channel::Change, Channel, Endpoint};
+use tonic::transport::{Channel, Endpoint, channel::Change};
 
 struct MockServer {
     tx: Mutex<mpsc::Sender<ExportTraceServiceRequest>>,
