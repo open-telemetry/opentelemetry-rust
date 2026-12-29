@@ -141,12 +141,15 @@ where
 /// ```
 pub struct PeriodicReader<E: PushMetricExporter> {
     inner: Arc<PeriodicReaderInner<E>>,
+    // Not in `PeriodicReaderInner`, so the worker thread exits once all readers are dropped.
+    message_sender: Sender<Message>,
 }
 
 impl<E: PushMetricExporter> Clone for PeriodicReader<E> {
     fn clone(&self) -> Self {
         Self {
             inner: Arc::clone(&self.inner),
+            message_sender: self.message_sender.clone(),
         }
     }
 }
@@ -163,12 +166,12 @@ impl<E: PushMetricExporter> PeriodicReader<E> {
         let exporter_arc = Arc::new(exporter);
         let reader = PeriodicReader {
             inner: Arc::new(PeriodicReaderInner {
-                message_sender,
                 producer: Mutex::new(None),
                 exporter: exporter_arc.clone(),
             }),
+            message_sender,
         };
-        let cloned_reader = reader.clone();
+        let worker_inner = Arc::clone(&reader.inner);
 
         let mut rm = ResourceMetrics {
             resource: Resource::empty(),
@@ -202,7 +205,7 @@ impl<E: PushMetricExporter> PeriodicReader<E> {
                             otel_debug!(
                                 name: "PeriodReaderThreadExportingDueToFlush"
                             );
-                            let export_result = cloned_reader.collect_and_export(&mut rm);
+                            let export_result = worker_inner.collect_and_export(&mut rm);
                             otel_debug!(
                                 name: "PeriodReaderInvokedExport",
                                 export_result = format!("{:?}", export_result)
@@ -258,7 +261,7 @@ impl<E: PushMetricExporter> PeriodicReader<E> {
                         Ok(Message::Shutdown(response_sender)) => {
                             // Perform final export and break out of loop and exit the thread
                             otel_debug!(name: "PeriodReaderThreadExportingDueToShutdown");
-                            let export_result = cloned_reader.collect_and_export(&mut rm);
+                            let export_result = worker_inner.collect_and_export(&mut rm);
                             otel_debug!(
                                 name: "PeriodReaderInvokedExport",
                                 export_result = format!("{:?}", export_result)
@@ -306,7 +309,7 @@ impl<E: PushMetricExporter> PeriodicReader<E> {
                                 name: "PeriodReaderThreadExportingDueToTimer"
                             );
 
-                            let export_result = cloned_reader.collect_and_export(&mut rm);
+                            let export_result = worker_inner.collect_and_export(&mut rm);
                             otel_debug!(
                                 name: "PeriodReaderInvokedExport",
                                 export_result = format!("{:?}", export_result)
@@ -357,10 +360,6 @@ impl<E: PushMetricExporter> PeriodicReader<E> {
         }
         reader
     }
-
-    fn collect_and_export(&self, rm: &mut ResourceMetrics) -> OTelSdkResult {
-        self.inner.collect_and_export(rm)
-    }
 }
 
 impl<E: PushMetricExporter> fmt::Debug for PeriodicReader<E> {
@@ -371,7 +370,6 @@ impl<E: PushMetricExporter> fmt::Debug for PeriodicReader<E> {
 
 struct PeriodicReaderInner<E: PushMetricExporter> {
     exporter: Arc<E>,
-    message_sender: mpsc::Sender<Message>,
     producer: Mutex<Option<Weak<dyn SdkProducer>>>,
 }
 
@@ -443,7 +441,7 @@ impl<E: PushMetricExporter> PeriodicReaderInner<E> {
         }
     }
 
-    fn force_flush(&self) -> OTelSdkResult {
+    fn force_flush(&self, message_sender: &Sender<Message>) -> OTelSdkResult {
         // TODO: Better message for this scenario.
         // Flush and Shutdown called from 2 threads Flush check shutdown
         // flag before shutdown thread sets it. Both threads attempt to send
@@ -458,7 +456,7 @@ impl<E: PushMetricExporter> PeriodicReaderInner<E> {
         // completed. TODO is to see if this message can be improved.
 
         let (response_tx, response_rx) = mpsc::channel();
-        self.message_sender
+        message_sender
             .send(Message::Flush(response_tx))
             .map_err(|e| OTelSdkError::InternalFailure(e.to_string()))?;
 
@@ -474,10 +472,10 @@ impl<E: PushMetricExporter> PeriodicReaderInner<E> {
         }
     }
 
-    fn shutdown(&self) -> OTelSdkResult {
+    fn shutdown(&self, message_sender: &Sender<Message>) -> OTelSdkResult {
         // TODO: See if this is better to be created upfront.
         let (response_tx, response_rx) = mpsc::channel();
-        self.message_sender
+        message_sender
             .send(Message::Shutdown(response_tx))
             .map_err(|e| OTelSdkError::InternalFailure(e.to_string()))?;
 
@@ -516,7 +514,7 @@ impl<E: PushMetricExporter> MetricReader for PeriodicReader<E> {
     }
 
     fn force_flush(&self) -> OTelSdkResult {
-        self.inner.force_flush()
+        self.inner.force_flush(&self.message_sender)
     }
 
     // TODO: Offer an async version of shutdown so users can await the shutdown
@@ -524,7 +522,7 @@ impl<E: PushMetricExporter> MetricReader for PeriodicReader<E> {
     // can still use blocking call. If user already explicitly called shutdown,
     // drop won't call shutdown again.
     fn shutdown_with_timeout(&self, _timeout: Duration) -> OTelSdkResult {
-        self.inner.shutdown()
+        self.inner.shutdown(&self.message_sender)
     }
 
     /// To construct a [MetricReader][metric-reader] when setting up an SDK,
@@ -682,6 +680,50 @@ mod tests {
         fn temporality(&self) -> Temporality {
             Temporality::Cumulative
         }
+    }
+
+    #[derive(Debug)]
+    struct DropFlagExporter(Arc<AtomicBool>);
+
+    impl Drop for DropFlagExporter {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    impl PushMetricExporter for DropFlagExporter {
+        async fn export(&self, _metrics: &ResourceMetrics) -> OTelSdkResult {
+            Ok(())
+        }
+
+        fn force_flush(&self) -> OTelSdkResult {
+            Ok(())
+        }
+
+        fn shutdown(&self) -> OTelSdkResult {
+            Ok(())
+        }
+
+        fn shutdown_with_timeout(&self, _timeout: Duration) -> OTelSdkResult {
+            Ok(())
+        }
+
+        fn temporality(&self) -> Temporality {
+            Temporality::Cumulative
+        }
+    }
+
+    #[test]
+    fn dropping_reader_without_shutdown_drops_exporter() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let reader = PeriodicReader::builder(DropFlagExporter(dropped.clone())).build();
+        drop(reader);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !dropped.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(dropped.load(Ordering::Relaxed));
     }
 
     #[test]
@@ -1212,14 +1254,12 @@ mod tests {
 
             let (shutdown_tx, shutdown_rx) = mpsc::channel();
             reader
-                .inner
                 .message_sender
                 .send(super::Message::Shutdown(shutdown_tx))
                 .unwrap();
             entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
             let (flush_tx, flush_rx) = mpsc::channel();
             reader
-                .inner
                 .message_sender
                 .send(super::Message::Flush(flush_tx))
                 .unwrap();
