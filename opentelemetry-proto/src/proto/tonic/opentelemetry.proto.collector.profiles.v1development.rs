@@ -54,6 +54,13 @@ pub struct ExportProfilesPartialSuccess {
     /// A `rejected_<signal>` field holding a `0` value indicates that the
     /// request was fully accepted.
     #[prost(int64, tag = "1")]
+    #[cfg_attr(
+        feature = "with-serde",
+        serde(
+            serialize_with = "crate::proto::serializers::serialize_i64_to_string",
+            deserialize_with = "crate::proto::serializers::deserialize_string_to_i64"
+        )
+    )]
     pub rejected_profiles: i64,
     /// A developer-facing human-readable message in English. It should be used
     /// either to explain why the server rejected parts of the data during a partial
