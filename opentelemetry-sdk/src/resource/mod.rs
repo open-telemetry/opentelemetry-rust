@@ -55,16 +55,20 @@ impl Resource {
     /// Creates a [ResourceBuilder] that allows you to configure multiple aspects of the Resource.
     ///
     /// This [ResourceBuilder] will include the following [ResourceDetector]s:
-    /// - [SdkProvidedResourceDetector]
     /// - [TelemetryResourceDetector]
     /// - [EnvResourceDetector]
-    ///   If you'd like to start from an empty resource, use [Resource::builder_empty].
+    /// - [SdkProvidedResourceDetector]
+    ///
+    /// [SdkProvidedResourceDetector] runs last so that `OTEL_SERVICE_NAME` takes
+    /// precedence over `service.name` in `OTEL_RESOURCE_ATTRIBUTES`.
+    ///
+    /// If you'd like to start from an empty resource, use [Resource::builder_empty].
     pub fn builder() -> ResourceBuilder {
         ResourceBuilder {
             resource: Self::from_detectors(&[
-                Box::new(SdkProvidedResourceDetector),
                 Box::new(TelemetryResourceDetector),
                 Box::new(EnvResourceDetector::new()),
+                Box::new(SdkProvidedResourceDetector),
             ]),
         }
     }
@@ -514,6 +518,33 @@ mod tests {
             expected_schema_url,
             "Merging schema_url_a {schema_url_a:?} with schema_url_b {schema_url_b:?} did not yield expected result {expected_schema_url:?}"
         );
+    }
+
+    #[rstest]
+    #[case(Some("from-env-var"), "from-env-var")]
+    #[case(Some(""), "from-attributes")]
+    #[case(None, "from-attributes")]
+    fn builder_service_name_precedence(
+        #[case] otel_service_name: Option<&'static str>,
+        #[case] expected: &'static str,
+    ) {
+        temp_env::with_vars(
+            [
+                ("OTEL_SERVICE_NAME", otel_service_name),
+                (
+                    "OTEL_RESOURCE_ATTRIBUTES",
+                    Some("service.name=from-attributes,k=v"),
+                ),
+            ],
+            || {
+                let resource = Resource::builder().build();
+                assert_eq!(
+                    resource.get(&Key::new(SERVICE_NAME)),
+                    Some(Value::from(expected))
+                );
+                assert_eq!(resource.get(&Key::new("k")), Some(Value::from("v")));
+            },
+        )
     }
 
     #[test]
