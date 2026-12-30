@@ -47,7 +47,8 @@ const METRIC_EXPORT_TIMEOUT_NAME: &str = "OTEL_METRIC_EXPORT_TIMEOUT";
 #[derive(Debug)]
 pub struct PeriodicReaderBuilder<E, RT> {
     interval: Duration,
-    timeout: Duration,
+    /// `None` means no timeout.
+    timeout: Option<Duration>,
     exporter: E,
     runtime: RT,
 }
@@ -60,12 +61,16 @@ where
     fn new(exporter: E, runtime: RT) -> Self {
         let interval = env::var(METRIC_EXPORT_INTERVAL_NAME)
             .ok()
-            .and_then(|v| v.parse().map(Duration::from_millis).ok())
+            .and_then(|v| v.parse().ok())
+            .filter(|millis: &u64| *millis > 0)
+            .map(Duration::from_millis)
             .unwrap_or(DEFAULT_INTERVAL);
+        // Per the spec, a timeout of 0 means no timeout, so no timer is created.
         let timeout = env::var(METRIC_EXPORT_TIMEOUT_NAME)
             .ok()
-            .and_then(|v| v.parse().map(Duration::from_millis).ok())
-            .unwrap_or(DEFAULT_TIMEOUT);
+            .and_then(|v| v.parse().ok())
+            .map(|millis: u64| (millis > 0).then(|| Duration::from_millis(millis)))
+            .unwrap_or(Some(DEFAULT_TIMEOUT));
 
         PeriodicReaderBuilder {
             interval,
@@ -99,7 +104,7 @@ where
     /// as the default.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         if !timeout.is_zero() {
-            self.timeout = timeout;
+            self.timeout = Some(timeout);
         }
         self
     }
@@ -236,7 +241,7 @@ enum ProducerOrWorker<E: PushMetricExporter> {
 
 struct PeriodicReaderWorker<E: PushMetricExporter, RT: Runtime> {
     reader: PeriodicReader<E>,
-    timeout: Duration,
+    timeout: Option<Duration>,
     runtime: RT,
     rm: ResourceMetrics,
 }
@@ -260,15 +265,20 @@ impl<E: PushMetricExporter, RT: Runtime> PeriodicReaderWorker<E, RT> {
             count = self.rm.scope_metrics.len(),
         );
         let export = self.reader.exporter.export(&self.rm);
-        let timeout = self.runtime.delay(self.timeout);
         pin_mut!(export);
+
+        // No timeout configured: await the export directly without a timer.
+        let Some(timeout_duration) = self.timeout else {
+            return export.await;
+        };
+        let timeout = self.runtime.delay(timeout_duration);
         pin_mut!(timeout);
 
         match future::select(export, timeout).await {
             Either::Left((res, _)) => {
                 res // return the status of export.
             }
-            Either::Right(_) => Err(OTelSdkError::Timeout(self.timeout)),
+            Either::Right(_) => Err(OTelSdkError::Timeout(timeout_duration)),
         }
     }
 
@@ -461,6 +471,23 @@ mod tests {
     use opentelemetry::metrics::MeterProvider;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    #[cfg(feature = "rt-tokio")]
+    fn zero_interval_uses_default_and_zero_timeout_means_no_timeout() {
+        temp_env::with_vars(
+            [
+                (super::METRIC_EXPORT_INTERVAL_NAME, Some("0")),
+                (super::METRIC_EXPORT_TIMEOUT_NAME, Some("0")),
+            ],
+            || {
+                let builder =
+                    PeriodicReader::builder(InMemoryMetricExporter::default(), runtime::Tokio);
+                assert_eq!(builder.interval, super::DEFAULT_INTERVAL);
+                assert_eq!(builder.timeout, None);
+            },
+        );
+    }
 
     #[test]
     #[cfg(feature = "rt-tokio-current-thread")]

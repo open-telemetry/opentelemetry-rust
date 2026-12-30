@@ -1,7 +1,8 @@
 #![cfg(unix)]
 
+mod common;
+
 use anyhow::Result;
-use ctor::dtor;
 use integration_test_runner::logs_asserter::{read_logs_from_json, LogsAsserter};
 use integration_test_runner::test_utils;
 use opentelemetry_appender_tracing::layer;
@@ -51,14 +52,4 @@ fn assert_logs_results(result: &str, expected: &str) -> Result<()> {
 
     assert!(File::open(result).unwrap().metadata().unwrap().size() > 0);
     Ok(())
-}
-
-///
-/// Make sure we stop the collector container, otherwise it will sit around hogging our
-/// ports and subsequent test runs will fail.
-///
-#[dtor]
-fn shutdown() {
-    println!("metrics::shutdown");
-    test_utils::stop_collector_container();
 }
