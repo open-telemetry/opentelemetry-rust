@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Fix a deadlock when an observable instrument's callback creates or looks up
+  another instrument. Callbacks now run without holding the pipeline lock.
+  ([#3939](https://github.com/open-telemetry/opentelemetry-rust/issues/3939))
 - Fix a panic in the `Base2ExponentialHistogram` aggregation when one stream
   records both a subnormal value and a value near `f64::MAX` at a `max_scale`
   of 20: the distance between the two buckets overflowed `i32`.

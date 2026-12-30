@@ -2,7 +2,7 @@ use core::fmt;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use opentelemetry::{otel_debug, otel_warn, InstrumentationScope, KeyValue};
@@ -88,6 +88,12 @@ impl Pipeline {
             .map(|mut inner| inner.callbacks.push(callback));
     }
 
+    fn lock_inner(&self) -> Result<MutexGuard<'_, PipelineInner>, OTelSdkError> {
+        self.inner
+            .lock()
+            .map_err(|_| OTelSdkError::InternalFailure("Failed to lock pipeline".into()))
+    }
+
     /// Send accumulated telemetry
     fn force_flush(&self) -> OTelSdkResult {
         self.reader.force_flush()
@@ -102,19 +108,18 @@ impl Pipeline {
 impl SdkProducer for Pipeline {
     /// Returns aggregated metrics from a single collection.
     fn produce(&self, rm: &mut ResourceMetrics) -> OTelSdkResult {
-        let inner = self
-            .inner
-            .lock()
-            .map_err(|_| OTelSdkError::InternalFailure("Failed to lock pipeline".into()))?;
+        // Callbacks may create instruments, which locks `inner`, so don't hold it here.
+        let callbacks = self.lock_inner()?.callbacks.clone();
         otel_debug!(
             name: "MeterProviderInvokingObservableCallbacks",
-            count =  inner.callbacks.len(),
+            count = callbacks.len(),
         );
-        for cb in &inner.callbacks {
+        for cb in &callbacks {
             // TODO consider parallel callbacks.
             cb();
         }
 
+        let inner = self.lock_inner()?;
         rm.resource = self.resource.clone();
         if inner.aggregations.len() > rm.scope_metrics.len() {
             rm.scope_metrics
