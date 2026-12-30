@@ -12,6 +12,15 @@
 - **Bug fix**: Accept OTLP/JSON `entityRefs` entries that omit empty fields such as
   `descriptionKeys` instead of rejecting the entire request
   ([#3866](https://github.com/open-telemetry/opentelemetry-rust/issues/3866)).
+- **Bug fix**: Extend OTLP/JSON special-float handling (`NaN`, `Infinity`,
+  `-Infinity`) to additional fields. Non-finite values are serialized as strings
+  and accepted from strings or numbers on deserialization for
+  `HistogramDataPoint` (`sum`, `min`, `max`, `explicit_bounds`),
+  `ExponentialHistogramDataPoint` (`sum`, `min`, `max`, `zero_threshold`),
+  `SummaryDataPoint.sum`, `NumberDataPoint.value.as_double`,
+  `Exemplar.value.as_double`, and `AnyValue.doubleValue`; optional fields also
+  round-trip when unset (`null`)
+  ([#3442](https://github.com/open-telemetry/opentelemetry-rust/issues/3442)).
 
 ## 0.33.1
 
