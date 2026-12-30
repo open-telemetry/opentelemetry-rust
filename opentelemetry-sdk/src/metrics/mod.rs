@@ -139,7 +139,7 @@ mod tests {
     use rand::{rngs, Rng, SeedableRng};
     use std::cmp::{max, min};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{mpsc, Arc, Mutex};
     use std::thread;
     use std::time::Duration;
 
@@ -484,6 +484,55 @@ mod tests {
         observable_gauge_aggregation_helper(Temporality::Delta, true);
         observable_gauge_aggregation_helper(Temporality::Cumulative, false);
         observable_gauge_aggregation_helper(Temporality::Cumulative, true);
+    }
+
+    #[test]
+    fn observable_callback_can_create_instrument() {
+        let mut test_context = TestContext::new(Temporality::Cumulative);
+        let meter = test_context.meter();
+        let callback_meter = meter.clone();
+        let _gauge = meter
+            .u64_observable_gauge("my_gauge")
+            .with_callback(move |_| callback_meter.u64_counter("my_counter").build().add(1, &[]))
+            .build();
+
+        let meter_provider = test_context.meter_provider.clone();
+        let (flushed_tx, flushed_rx) = mpsc::channel();
+        thread::spawn(move || flushed_tx.send(meter_provider.force_flush()));
+        flushed_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("collection should not deadlock")
+            .unwrap();
+
+        let MetricData::Sum(sum) = test_context.get_aggregation::<u64>("my_counter", None) else {
+            unreachable!()
+        };
+        assert_eq!(sum.data_points[0].value, 1);
+    }
+
+    #[test]
+    fn instrument_can_be_created_while_observable_callback_runs() {
+        let test_context = TestContext::new(Temporality::Cumulative);
+        let meter = test_context.meter();
+        let callback_meter = meter.clone();
+        let (result_tx, result_rx) = mpsc::channel();
+        let _gauge = meter
+            .u64_observable_gauge("my_gauge")
+            .with_callback(move |_| {
+                let meter = callback_meter.clone();
+                let (created_tx, created_rx) = mpsc::channel();
+                thread::spawn(move || created_tx.send(meter.u64_counter("my_counter").build()));
+                let created = created_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+                let _ = result_tx.send(created);
+            })
+            .build();
+
+        test_context.flush_metrics();
+
+        assert!(
+            result_rx.recv().unwrap(),
+            "creating an instrument should not wait for the callback"
+        );
     }
 
     #[rstest]
