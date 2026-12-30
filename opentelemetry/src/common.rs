@@ -1,4 +1,5 @@
 use std::borrow::{Borrow, Cow};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::{fmt, hash};
 
@@ -170,6 +171,8 @@ pub enum Array {
     F64(Vec<f64>),
     /// Array of strings
     String(Vec<StringValue>),
+    /// Heterogeneous array of values
+    Value(Vec<Value>),
 }
 
 impl fmt::Display for Array {
@@ -188,6 +191,7 @@ impl fmt::Display for Array {
                 }
                 write!(fmt, "]")
             }
+            Array::Value(values) => display_array_str(values, fmt),
         }
     }
 }
@@ -220,6 +224,7 @@ into_array!(
     (Vec<i64>, Array::I64),
     (Vec<f64>, Array::F64),
     (Vec<StringValue>, Array::String),
+    (Vec<Value>, Array::Value),
 );
 
 /// The value part of attribute [KeyValue] pairs.
@@ -234,8 +239,14 @@ pub enum Value {
     F64(f64),
     /// String values
     String(StringValue),
-    /// Array of homogeneous values
+    /// Array of values
     Array(Array),
+    /// Byte array values
+    Bytes(Vec<u8>),
+    /// Map of key-value pairs
+    Map(BTreeMap<Key, Value>),
+    /// Empty / null value
+    None,
 }
 
 /// Wrapper for string-like values
@@ -315,6 +326,9 @@ impl From<Value> for StringValue {
             Value::F64(v) => format!("{v}").into(),
             Value::String(v) => v,
             Value::Array(v) => format!("{v}").into(),
+            Value::Bytes(v) => format!("{v:?}").into(),
+            Value::Map(_) => format!("{s}").into(),
+            Value::None => "null".into(),
         }
     }
 }
@@ -322,7 +336,7 @@ impl From<Value> for StringValue {
 impl Value {
     /// String representation of the `Value`
     ///
-    /// This will allocate if the underlying value is not a `String`.
+    /// This will allocate if the underlying value is not a `String` or `None`.
     pub fn as_str(&self) -> Cow<'_, str> {
         match self {
             Value::Bool(v) => format!("{v}").into(),
@@ -330,6 +344,9 @@ impl Value {
             Value::F64(v) => format!("{v}").into(),
             Value::String(v) => Cow::Borrowed(v.as_str()),
             Value::Array(v) => format!("{v}").into(),
+            Value::Bytes(v) => format!("{v:?}").into(),
+            Value::Map(_) => format!("{self}").into(),
+            Value::None => Cow::Borrowed("null"),
         }
     }
 }
@@ -356,7 +373,40 @@ from_values!(
     (i64, Value::I64);
     (f64, Value::F64);
     (StringValue, Value::String);
+    (Array, Value::Array);
+    (Vec<u8>, Value::Bytes);
+    (BTreeMap<Key, Value>, Value::Map);
 );
+
+impl From<&[u8]> for Value {
+    #[inline]
+    fn from(bytes: &[u8]) -> Self {
+        Value::Bytes(bytes.to_vec())
+    }
+}
+
+impl From<Vec<Value>> for Value {
+    #[inline]
+    fn from(values: Vec<Value>) -> Self {
+        Value::Array(Array::Value(values))
+    }
+}
+
+impl From<HashMap<Key, Value>> for Value {
+    fn from(map: HashMap<Key, Value>) -> Self {
+        Value::Map(map.into_iter().collect())
+    }
+}
+
+impl<T: Into<Value>> From<Option<T>> for Value {
+    #[inline]
+    fn from(opt: Option<T>) -> Self {
+        match opt {
+            Some(v) => v.into(),
+            None => Value::None,
+        }
+    }
+}
 
 impl From<&'static str> for Value {
     #[inline]
@@ -391,6 +441,18 @@ impl fmt::Display for Value {
             Value::F64(v) => v.fmt(fmt),
             Value::String(v) => fmt.write_str(v.as_str()),
             Value::Array(v) => v.fmt(fmt),
+            Value::Bytes(v) => write!(fmt, "{v:?}"),
+            Value::Map(m) => {
+                write!(fmt, "{{")?;
+                for (i, (k, v)) in m.iter().enumerate() {
+                    if i > 0 {
+                        write!(fmt, ",")?;
+                    }
+                    write!(fmt, "{k}:{v}")?;
+                }
+                write!(fmt, "}}")
+            }
+            Value::None => fmt.write_str("null"),
         }
     }
 }
@@ -436,21 +498,42 @@ impl Hash for F64Hashable {
     }
 }
 
-impl Hash for KeyValue {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.key.hash(state);
-        match &self.value {
-            Value::F64(f) => F64Hashable(*f).hash(state),
-            Value::Array(a) => match a {
+fn hash_value<H: Hasher>(value: &Value, state: &mut H) {
+    std::mem::discriminant(value).hash(state);
+    match value {
+        Value::F64(f) => F64Hashable(*f).hash(state),
+        Value::Array(a) => {
+            std::mem::discriminant(a).hash(state);
+            match a {
                 Array::Bool(b) => b.hash(state),
                 Array::I64(i) => i.hash(state),
                 Array::F64(f) => f.iter().for_each(|f| F64Hashable(*f).hash(state)),
                 Array::String(s) => s.hash(state),
-            },
-            Value::Bool(b) => b.hash(state),
-            Value::I64(i) => i.hash(state),
-            Value::String(s) => s.hash(state),
-        };
+                Array::Value(v) => {
+                    v.len().hash(state);
+                    v.iter().for_each(|item| hash_value(item, state));
+                }
+            }
+        }
+        Value::Bool(b) => b.hash(state),
+        Value::I64(i) => i.hash(state),
+        Value::String(s) => s.hash(state),
+        Value::Bytes(b) => b.hash(state),
+        Value::Map(m) => {
+            m.len().hash(state);
+            for (k, v) in m {
+                k.hash(state);
+                hash_value(v, state);
+            }
+        }
+        Value::None => {}
+    }
+}
+
+impl Hash for KeyValue {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.key.hash(state);
+        hash_value(&self.value, state);
     }
 }
 
@@ -804,5 +887,104 @@ mod tests {
         ] {
             assert_eq!(value.to_string(), text);
         }
+    }
+
+    #[test]
+    fn value_bytes_variant() {
+        use super::{KeyValue, StringValue, Value};
+
+        let bytes = vec![1_u8, 2, 3, 255];
+        let from_vec = Value::from(bytes.clone());
+        let from_slice = Value::from(bytes.as_slice());
+
+        assert_eq!(from_vec, Value::Bytes(bytes.clone()));
+        assert_eq!(from_vec, from_slice);
+        assert_eq!(from_vec.to_string(), "[1, 2, 3, 255]");
+        assert_eq!(from_vec.as_str(), "[1, 2, 3, 255]");
+        assert_eq!(
+            StringValue::from(from_vec.clone()).as_str(),
+            "[1, 2, 3, 255]"
+        );
+
+        let kv = KeyValue::new("payload", bytes.as_slice());
+        assert_eq!(kv.value, from_vec);
+    }
+
+    #[test]
+    fn value_none_variant() {
+        use super::{KeyValue, StringValue, Value};
+        use std::borrow::Cow;
+
+        let none_val = Value::from(Option::<i64>::None);
+        assert_eq!(none_val, Value::None);
+        assert_eq!(none_val.to_string(), "null");
+        assert!(matches!(none_val.as_str(), Cow::Borrowed("null")));
+        assert_eq!(StringValue::from(none_val.clone()).as_str(), "null");
+        assert_eq!(Value::from(Some(42_i64)), Value::I64(42));
+
+        let kv_none = KeyValue::new("empty", Value::None);
+        let kv_zero = KeyValue::new("empty", 0_i64);
+        assert_ne!(kv_none, kv_zero);
+
+        let mut hasher_none = std::collections::hash_map::DefaultHasher::new();
+        kv_none.hash(&mut hasher_none);
+        let mut hasher_zero = std::collections::hash_map::DefaultHasher::new();
+        kv_zero.hash(&mut hasher_zero);
+        assert_ne!(hasher_none.finish(), hasher_zero.finish());
+    }
+
+    #[test]
+    fn value_map_variant() {
+        use super::{Key, KeyValue, Value};
+        use std::collections::{BTreeMap, HashMap};
+
+        let mut btree = BTreeMap::new();
+        btree.insert(Key::from("b"), Value::from(2_i64));
+        btree.insert(Key::from("a"), Value::from("hello"));
+
+        let mut hash_map = HashMap::new();
+        hash_map.insert(Key::from("a"), Value::from("hello"));
+        hash_map.insert(Key::from("b"), Value::from(2_i64));
+
+        let v_btree = Value::from(btree);
+        let v_hash = Value::from(hash_map);
+        assert_eq!(v_btree, v_hash);
+        assert_eq!(v_btree.to_string(), "{a:hello,b:2}");
+        assert_eq!(v_btree.as_str(), "{a:hello,b:2}");
+
+        let kv1 = KeyValue::new("meta", v_btree);
+        let kv2 = KeyValue::new("meta", v_hash);
+        let mut hasher1 = std::collections::hash_map::DefaultHasher::new();
+        kv1.hash(&mut hasher1);
+        let mut hasher2 = std::collections::hash_map::DefaultHasher::new();
+        kv2.hash(&mut hasher2);
+        assert_eq!(hasher1.finish(), hasher2.finish());
+    }
+
+    #[test]
+    fn array_heterogeneous_value_variant() {
+        use super::{Array, KeyValue, Value};
+
+        let values = vec![
+            Value::Bool(true),
+            Value::I64(7),
+            Value::from("ok"),
+            Value::Bytes(vec![9, 10]),
+            Value::None,
+        ];
+        let arr = Array::from(values.clone());
+        assert_eq!(arr, Array::Value(values.clone()));
+        assert_eq!(arr.to_string(), "[true,7,ok,[9, 10],null]");
+
+        let val = Value::from(values);
+        assert_eq!(val, Value::Array(arr));
+
+        let kv1 = KeyValue::new("mixed", val.clone());
+        let kv2 = KeyValue::new("mixed", val);
+        let mut hasher1 = std::collections::hash_map::DefaultHasher::new();
+        kv1.hash(&mut hasher1);
+        let mut hasher2 = std::collections::hash_map::DefaultHasher::new();
+        kv2.hash(&mut hasher2);
+        assert_eq!(hasher1.finish(), hasher2.finish());
     }
 }

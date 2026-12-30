@@ -58,7 +58,7 @@ mod w3c_trace_flags_tests {
 #[cfg(feature = "gen-tonic-messages")]
 pub mod tonic {
     use crate::proto::tonic::common::v1::{
-        any_value, AnyValue, ArrayValue, InstrumentationScope, KeyValue,
+        any_value, AnyValue, ArrayValue, InstrumentationScope, KeyValue, KeyValueList,
     };
     use opentelemetry::{Array, Value};
     use std::borrow::Cow;
@@ -173,8 +173,21 @@ pub mod tonic {
                         Array::I64(vals) => array_into_proto(vals),
                         Array::F64(vals) => array_into_proto(vals),
                         Array::String(vals) => array_into_proto(vals),
+                        Array::Value(vals) => array_into_proto(vals),
                         _ => unreachable!("Nonexistent array type"), // Needs to be updated when new array types are added
                     })),
+                    Value::Bytes(val) => Some(any_value::Value::BytesValue(val)),
+                    Value::Map(map) => Some(any_value::Value::KvlistValue(KeyValueList {
+                        values: map
+                            .into_iter()
+                            .map(|(k, v)| KeyValue {
+                                key: k.into(),
+                                value: Some(v.into()),
+                                key_strindex: 0,
+                            })
+                            .collect(),
+                    })),
+                    Value::None => None,
                     _ => unreachable!("Nonexistent value type"), // Needs to be updated when new value types are added
                 },
             }
@@ -248,6 +261,53 @@ pub mod tonic {
 
             assert_scope_fields(&from_owned, "my-lib", "1.0.0", "feature");
             assert_scope_fields(&from_ref, "my-lib", "1.0.0", "feature");
+        }
+
+        #[test]
+        fn value_new_variants_into_proto_any_value() {
+            use opentelemetry::Key;
+            use std::collections::BTreeMap;
+
+            let bytes_proto = AnyValue::from(Value::Bytes(vec![1, 2, 3]));
+            assert_eq!(
+                bytes_proto.value,
+                Some(any_value::Value::BytesValue(vec![1, 2, 3]))
+            );
+
+            let none_proto = AnyValue::from(Value::None);
+            assert_eq!(none_proto.value, None);
+
+            let mut map = BTreeMap::new();
+            map.insert(Key::from("k"), Value::from("v"));
+            let map_proto = AnyValue::from(Value::Map(map));
+            assert_eq!(
+                map_proto.value,
+                Some(any_value::Value::KvlistValue(KeyValueList {
+                    values: vec![super::KeyValue {
+                        key: "k".to_string(),
+                        value: Some(AnyValue {
+                            value: Some(any_value::Value::StringValue("v".to_string())),
+                        }),
+                        key_strindex: 0,
+                    }],
+                }))
+            );
+
+            let array_proto = AnyValue::from(Value::Array(Array::Value(vec![
+                Value::Bool(true),
+                Value::None,
+            ])));
+            assert_eq!(
+                array_proto.value,
+                Some(any_value::Value::ArrayValue(ArrayValue {
+                    values: vec![
+                        AnyValue {
+                            value: Some(any_value::Value::BoolValue(true)),
+                        },
+                        AnyValue { value: None },
+                    ],
+                }))
+            );
         }
     }
 }
