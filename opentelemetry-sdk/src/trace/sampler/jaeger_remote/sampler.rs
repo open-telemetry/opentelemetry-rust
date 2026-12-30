@@ -310,4 +310,20 @@ mod tests {
         assert_eq!(resp.strategy_type, SamplingStrategyType::Probabilistic);
         assert_eq!(resp.probabilistic_sampling.unwrap().sampling_rate, 0.5);
     }
+
+    #[test]
+    fn deserialize_rate_limiting_strategy_response() {
+        let json = r#"{
+            "strategyType": "RATE_LIMITING",
+            "rateLimitingSampling": {
+                "maxTracesPerSecond": 100
+            }
+        }"#;
+        let resp: super::SamplingStrategyResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.strategy_type, SamplingStrategyType::RateLimiting);
+        assert_eq!(
+            resp.rate_limiting_sampling.unwrap().max_traces_per_second,
+            100
+        );
+    }
 }

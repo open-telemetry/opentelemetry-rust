@@ -2,6 +2,10 @@
 
 ## vNext
 
+- Fix `JaegerRemoteSampler` ignoring rate limiting strategies. The
+  `RATE_LIMITING` strategy type sent by Jaeger was not recognized, so the
+  response failed to parse and the sampler kept its previous strategy or the
+  default sampler.
 - Fix a panic in the `Base2ExponentialHistogram` aggregation when one stream
   records both a subnormal value and a value near `f64::MAX` at a `max_scale`
   of 20: the distance between the two buckets overflowed `i32`.
