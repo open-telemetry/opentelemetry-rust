@@ -2,6 +2,8 @@
 
 ## vNext
 
+- Ignore zero queue and export batch sizes in `BatchSpanProcessor` configuration
+  so invalid overrides cannot remove the batch size limit.
 - Fix a panic in the `Base2ExponentialHistogram` aggregation when one stream
   records both a subnormal value and a value near `f64::MAX` at a `max_scale`
   of 20: the distance between the two buckets overflowed `i32`.

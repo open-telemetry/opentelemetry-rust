@@ -1148,8 +1148,16 @@ impl BatchConfigBuilder {
     /// Corresponding environment variable: `OTEL_BSP_MAX_QUEUE_SIZE`.
     ///
     /// Note: Programmatically setting this will override any value set via the environment variable.
+    /// A zero value is ignored.
     pub fn with_max_queue_size(mut self, max_queue_size: usize) -> Self {
-        self.max_queue_size = max_queue_size;
+        if max_queue_size > 0 {
+            self.max_queue_size = max_queue_size;
+        } else {
+            otel_warn!(
+                name: "BatchSpanProcessor.InvalidQueueSize",
+                message = "Ignoring a zero maximum queue size."
+            );
+        }
         self
     }
 
@@ -1162,8 +1170,16 @@ impl BatchConfigBuilder {
     /// Corresponding environment variable: `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`.
     ///
     /// Note: Programmatically setting this will override any value set via the environment variable.
+    /// A zero value is ignored.
     pub fn with_max_export_batch_size(mut self, max_export_batch_size: usize) -> Self {
-        self.max_export_batch_size = max_export_batch_size;
+        if max_export_batch_size > 0 {
+            self.max_export_batch_size = max_export_batch_size;
+        } else {
+            otel_warn!(
+                name: "BatchSpanProcessor.InvalidExportBatchSize",
+                message = "Ignoring a zero maximum export batch size."
+            );
+        }
         self
     }
 
@@ -1242,7 +1258,7 @@ impl BatchConfigBuilder {
             .ok()
             .and_then(|queue_size| usize::from_str(&queue_size).ok())
         {
-            self.max_queue_size = max_queue_size;
+            self = self.with_max_queue_size(max_queue_size);
         }
 
         if let Some(scheduled_delay) = env::var(OTEL_BSP_SCHEDULE_DELAY)
@@ -1256,7 +1272,7 @@ impl BatchConfigBuilder {
             .ok()
             .and_then(|batch_size| usize::from_str(&batch_size).ok())
         {
-            self.max_export_batch_size = max_export_batch_size;
+            self = self.with_max_export_batch_size(max_export_batch_size);
         }
 
         // max export batch size must be less or equal to max queue size.
@@ -1377,6 +1393,36 @@ mod tests {
         );
         assert_eq!(config.scheduled_delay, OTEL_BSP_SCHEDULE_DELAY_DEFAULT);
         assert_eq!(config.max_export_timeout, OTEL_BSP_EXPORT_TIMEOUT_DEFAULT);
+        assert_eq!(config.max_queue_size, OTEL_BSP_MAX_QUEUE_SIZE_DEFAULT);
+        assert_eq!(
+            config.max_export_batch_size,
+            OTEL_BSP_MAX_EXPORT_BATCH_SIZE_DEFAULT
+        );
+    }
+
+    #[test]
+    fn test_batch_config_ignores_zero_builder_overrides() {
+        let config = BatchConfigBuilder::default()
+            .with_max_queue_size(8)
+            .with_max_export_batch_size(4)
+            .with_max_queue_size(0)
+            .with_max_export_batch_size(0)
+            .build();
+
+        assert_eq!(config.max_queue_size, 8);
+        assert_eq!(config.max_export_batch_size, 4);
+    }
+
+    #[test]
+    fn test_batch_config_ignores_zero_env_overrides() {
+        let config = temp_env::with_vars(
+            [
+                (OTEL_BSP_MAX_QUEUE_SIZE, Some("0")),
+                (OTEL_BSP_MAX_EXPORT_BATCH_SIZE, Some("0")),
+            ],
+            BatchConfig::default,
+        );
+
         assert_eq!(config.max_queue_size, OTEL_BSP_MAX_QUEUE_SIZE_DEFAULT);
         assert_eq!(
             config.max_export_batch_size,
