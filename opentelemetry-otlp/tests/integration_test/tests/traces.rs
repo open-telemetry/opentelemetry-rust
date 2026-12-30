@@ -1,13 +1,13 @@
 #![cfg(unix)]
 
+mod common;
+
 use std::{fs::File, os::unix::fs::MetadataExt};
 
 use integration_test_runner::trace_asserter::{read_spans_from_json, TraceAsserter};
 use opentelemetry_otlp::{ExporterBuildError, SpanExporter};
 
 use anyhow::Result;
-use ctor::dtor;
-use integration_test_runner::test_utils;
 use opentelemetry_sdk::{trace as sdktrace, Resource};
 
 fn init_tracer_provider() -> Result<sdktrace::SdkTracerProvider, ExporterBuildError> {
@@ -205,13 +205,4 @@ mod tracetests {
         assert_traces_results(test_utils::TRACES_FILE, "./expected/traces.json")?;
         Ok(())
     }
-}
-
-///
-/// Make sure we stop the collector container, otherwise it will sit around hogging our
-/// ports and subsequent test runs will fail.
-///
-#[dtor]
-fn shutdown() {
-    test_utils::stop_collector_container();
 }
