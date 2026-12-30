@@ -3160,6 +3160,7 @@ mod json_serde {
                 assert_eq!(dp.sum, Some(f64::INFINITY));
                 assert_eq!(dp.min, Some(f64::NEG_INFINITY));
                 assert_eq!(dp.max, Some(f64::INFINITY));
+                assert_eq!(dp.explicit_bounds, vec![f64::NEG_INFINITY, f64::INFINITY])
             } else {
                 panic!("Expected Histogram data");
             }
