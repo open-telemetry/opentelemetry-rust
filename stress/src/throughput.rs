@@ -66,6 +66,9 @@ where
 
     let shared_mutable_stats_slice = UnsafeSlice::new(&mut worker_stats_vec);
 
+    #[cfg(feature = "stats")]
+    let mut system = System::new_all().expect("Failed to initialize system statistics");
+
     thread::scope(|s| {
         s.spawn(|| {
             let mut last_collect_time = Instant::now();
@@ -73,8 +76,6 @@ where
 
             #[cfg(feature = "stats")]
             let pid = Pid::from(std::process::id() as usize);
-            #[cfg(feature = "stats")]
-            let mut system = System::new_all();
 
             loop {
                 let current_time = Instant::now();
