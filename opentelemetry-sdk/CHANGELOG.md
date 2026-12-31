@@ -6,6 +6,11 @@
   `RATE_LIMITING` strategy type sent by Jaeger was not recognized, so the
   response failed to parse and the sampler kept its previous strategy or the
   default sampler.
+- Fix `SdkMeterProvider::shutdown_with_timeout()` ignoring its `timeout` argument.
+  The timeout is now passed to the metric readers and, for `PeriodicReader`,
+  used to bound how long the caller waits and passed on to the exporter's
+  `shutdown_with_timeout()`. Previously a hardcoded 5 seconds was used.
+  [#2574](https://github.com/open-telemetry/opentelemetry-rust/issues/2574)
 - Fix a panic in the `Base2ExponentialHistogram` aggregation when one stream
   records both a subnormal value and a value near `f64::MAX` at a `max_scale`
   of 20: the distance between the two buckets overflowed `i32`.
