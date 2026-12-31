@@ -44,6 +44,7 @@
 pub(crate) mod aggregation;
 pub mod data;
 mod error;
+mod export_batch;
 pub mod exporter;
 pub(crate) mod instrument;
 pub(crate) mod internal;

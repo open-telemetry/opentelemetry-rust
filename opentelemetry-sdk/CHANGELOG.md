@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Added `with_max_export_batch_size` and the `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE`
+  environment variable to both `PeriodicReader`s. A collection above the limit
+  is exported in several batches. ([#3903](https://github.com/open-telemetry/opentelemetry-rust/pull/3903))
 - Fix a panic in the `Base2ExponentialHistogram` aggregation when one stream
   records both a subnormal value and a value near `f64::MAX` at a `max_scale`
   of 20: the distance between the two buckets overflowed `i32`.
