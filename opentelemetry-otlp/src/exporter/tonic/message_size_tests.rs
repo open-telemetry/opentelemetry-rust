@@ -154,44 +154,48 @@ impl Signal {
         decoding_limit: Option<usize>,
         retry_policy: Option<RetryPolicy>,
     ) -> OTelSdkResult {
+        let env_vars = [
+            crate::OTEL_EXPORTER_OTLP_COMPRESSION,
+            crate::OTEL_EXPORTER_OTLP_TRACES_COMPRESSION,
+            crate::OTEL_EXPORTER_OTLP_METRICS_COMPRESSION,
+            crate::OTEL_EXPORTER_OTLP_LOGS_COMPRESSION,
+            crate::OTEL_EXPORTER_OTLP_HEADERS,
+            crate::OTEL_EXPORTER_OTLP_TRACES_HEADERS,
+            crate::OTEL_EXPORTER_OTLP_METRICS_HEADERS,
+            crate::OTEL_EXPORTER_OTLP_LOGS_HEADERS,
+        ];
         match self {
             Self::Traces => {
-                let exporter = server
-                    .configure(
-                        crate::SpanExporter::builder().with_tonic(),
-                        custom_channel,
-                        encoding_limit,
-                        decoding_limit,
-                        retry_policy,
-                    )
-                    .build()
-                    .unwrap();
+                let builder = server.configure(
+                    crate::SpanExporter::builder().with_tonic(),
+                    custom_channel,
+                    encoding_limit,
+                    decoding_limit,
+                    retry_policy,
+                );
+                let exporter = temp_env::with_vars_unset(env_vars, || builder.build().unwrap());
                 exporter.export(vec![new_test_export_span_data()]).await
             }
             Self::Metrics => {
-                let exporter = server
-                    .configure(
-                        crate::MetricExporter::builder().with_tonic(),
-                        custom_channel,
-                        encoding_limit,
-                        decoding_limit,
-                        retry_policy,
-                    )
-                    .build()
-                    .unwrap();
+                let builder = server.configure(
+                    crate::MetricExporter::builder().with_tonic(),
+                    custom_channel,
+                    encoding_limit,
+                    decoding_limit,
+                    retry_policy,
+                );
+                let exporter = temp_env::with_vars_unset(env_vars, || builder.build().unwrap());
                 exporter.export(&ResourceMetrics::default()).await
             }
             Self::Logs => {
-                let exporter = server
-                    .configure(
-                        crate::LogExporter::builder().with_tonic(),
-                        custom_channel,
-                        encoding_limit,
-                        decoding_limit,
-                        retry_policy,
-                    )
-                    .build()
-                    .unwrap();
+                let builder = server.configure(
+                    crate::LogExporter::builder().with_tonic(),
+                    custom_channel,
+                    encoding_limit,
+                    decoding_limit,
+                    retry_policy,
+                );
+                let exporter = temp_env::with_vars_unset(env_vars, || builder.build().unwrap());
                 let provider = SdkLoggerProvider::builder().build();
                 let mut record = provider.logger("message-size-test").create_log_record();
                 record.set_observed_timestamp(SystemTime::now());
@@ -207,7 +211,12 @@ async fn encoding_limits_apply_to_all_signals_and_custom_channels() {
     let server = TestServer::new(32).await;
     for signal in [Signal::Traces, Signal::Metrics, Signal::Logs] {
         for custom_channel in [false, true] {
-            for limit in [None, Some(0), Some(1024 * 1024)] {
+            for (limit, expected_success) in [
+                (None, true),
+                (Some(0), false),
+                (Some(1), false),
+                (Some(1024 * 1024), true),
+            ] {
                 let before = server.requests.load(Ordering::SeqCst);
                 let result = signal
                     .export(
@@ -220,13 +229,13 @@ async fn encoding_limits_apply_to_all_signals_and_custom_channels() {
                     .await;
                 assert_eq!(
                     result.is_ok(),
-                    limit != Some(0),
+                    expected_success,
                     "{signal:?}, custom channel: {custom_channel}, limit: {limit:?}: {result:?}"
                 );
                 // An encoding rejection must happen before the collector receives the batch.
                 assert_eq!(
                     server.requests.load(Ordering::SeqCst) - before,
-                    usize::from(limit != Some(0))
+                    usize::from(expected_success)
                 );
             }
         }
