@@ -748,12 +748,12 @@ pub trait WithTonicConfig: super::sealed::WithTonicConfig {
     /// collector has already processed.
     fn with_max_decoding_message_size(self, limit: usize) -> Self;
 
-    /// Use `channel` as tonic's transport channel.
-    /// this will override tls config and should only be used
-    /// when working with non-HTTP transports.
+    /// Use a preconfigured Tonic transport channel, such as a load-balanced
+    /// channel or one using a custom connector.
     ///
-    /// Users MUST make sure the timeout is
-    /// the same as the channel's timeout.
+    /// A custom channel takes precedence over the builder's endpoint and TLS
+    /// settings. Configure TLS on the channel's endpoints and keep the exporter
+    /// timeout in sync with the channel's timeout.
     fn with_channel(self, channel: tonic::transport::Channel) -> Self;
 
     /// Use a custom `interceptor` to modify each outbound request.
@@ -1517,22 +1517,24 @@ mod tests {
         use crate::SpanExporter;
         use crate::WithExportConfig;
 
-        let result = SpanExporter::builder()
-            .with_tonic()
-            .with_endpoint("https://example.com")
-            .build();
+        run_env_test(vec![], || {
+            let result = SpanExporter::builder()
+                .with_tonic()
+                .with_endpoint("https://example.com")
+                .build();
 
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(
-            matches!(err, ExporterBuildError::InvalidConfiguration(_)),
-            "expected InvalidConfiguration error, got: {err:?}"
-        );
-        let msg = err.to_string();
-        assert!(
-            msg.contains("HTTPS") && msg.contains("TLS"),
-            "error message should mention HTTPS and TLS, got: {msg}"
-        );
+            assert!(result.is_err());
+            let err = result.unwrap_err();
+            assert!(
+                matches!(err, ExporterBuildError::InvalidConfiguration(_)),
+                "expected InvalidConfiguration error, got: {err:?}"
+            );
+            let msg = err.to_string();
+            assert!(
+                msg.contains("HTTPS") && msg.contains("TLS"),
+                "error message should mention HTTPS and TLS, got: {msg}"
+            );
+        });
     }
 
     #[tokio::test]
@@ -1545,16 +1547,18 @@ mod tests {
         use crate::SpanExporter;
         use crate::WithExportConfig;
 
-        let result = SpanExporter::builder()
-            .with_tonic()
-            .with_endpoint("https://example.com")
-            .build();
+        run_env_test(vec![], || {
+            let result = SpanExporter::builder()
+                .with_tonic()
+                .with_endpoint("https://example.com")
+                .build();
 
-        assert!(
-            result.is_ok(),
-            "https endpoint should succeed when TLS feature is enabled, got: {:?}",
-            result.unwrap_err()
-        );
+            assert!(
+                result.is_ok(),
+                "https endpoint should succeed when TLS feature is enabled, got: {:?}",
+                result.unwrap_err()
+            );
+        });
     }
 
     #[tokio::test]
@@ -1562,16 +1566,18 @@ mod tests {
         use crate::SpanExporter;
         use crate::WithExportConfig;
 
-        let result = SpanExporter::builder()
-            .with_tonic()
-            .with_endpoint("http://localhost:4317")
-            .build();
+        run_env_test(vec![], || {
+            let result = SpanExporter::builder()
+                .with_tonic()
+                .with_endpoint("http://localhost:4317")
+                .build();
 
-        assert!(
-            result.is_ok(),
-            "http endpoint should always succeed, got: {:?}",
-            result.unwrap_err()
-        );
+            assert!(
+                result.is_ok(),
+                "http endpoint should always succeed, got: {:?}",
+                result.unwrap_err()
+            );
+        });
     }
 
     #[test]
@@ -1605,16 +1611,18 @@ mod tests {
         use crate::SpanExporter;
         use crate::WithTonicConfig;
 
-        let result = SpanExporter::builder()
-            .with_tonic()
-            .with_compression(crate::Compression::Gzip)
-            .build();
+        run_env_test(vec![], || {
+            let result = SpanExporter::builder()
+                .with_tonic()
+                .with_compression(crate::Compression::Gzip)
+                .build();
 
-        assert!(
-            result.is_ok(),
-            "gzip compression should succeed when gzip-tonic feature is enabled, got: {:?}",
-            result.unwrap_err()
-        );
+            assert!(
+                result.is_ok(),
+                "gzip compression should succeed when gzip-tonic feature is enabled, got: {:?}",
+                result.unwrap_err()
+            );
+        });
     }
 
     #[test]
@@ -1648,16 +1656,18 @@ mod tests {
         use crate::SpanExporter;
         use crate::WithTonicConfig;
 
-        let result = SpanExporter::builder()
-            .with_tonic()
-            .with_compression(crate::Compression::Zstd)
-            .build();
+        run_env_test(vec![], || {
+            let result = SpanExporter::builder()
+                .with_tonic()
+                .with_compression(crate::Compression::Zstd)
+                .build();
 
-        assert!(
-            result.is_ok(),
-            "zstd compression should succeed when zstd-tonic feature is enabled, got: {:?}",
-            result.unwrap_err()
-        );
+            assert!(
+                result.is_ok(),
+                "zstd compression should succeed when zstd-tonic feature is enabled, got: {:?}",
+                result.unwrap_err()
+            );
+        });
     }
 
     #[tokio::test]
@@ -1665,16 +1675,18 @@ mod tests {
         use crate::SpanExporter;
         use crate::WithExportConfig;
 
-        let result = SpanExporter::builder()
-            .with_tonic()
-            .with_endpoint("unix:///tmp/test")
-            .build();
+        run_env_test(vec![], || {
+            let result = SpanExporter::builder()
+                .with_tonic()
+                .with_endpoint("unix:///tmp/test")
+                .build();
 
-        assert!(
-            result.is_ok(),
-            "unix socket endpoint should succeed, got: {:?}",
-            result.unwrap_err()
-        );
+            assert!(
+                result.is_ok(),
+                "unix socket endpoint should succeed, got: {:?}",
+                result.unwrap_err()
+            );
+        });
     }
 
     #[cfg(any(feature = "trace", feature = "metrics", feature = "logs"))]

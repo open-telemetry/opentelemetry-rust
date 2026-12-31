@@ -1,16 +1,18 @@
 use futures_util::StreamExt;
 use opentelemetry::global;
+use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::trace::{Span, SpanKind, Tracer};
 use opentelemetry_otlp::{WithExportConfig, WithTonicConfig};
 use opentelemetry_proto::tonic::collector::trace::v1::{
     trace_service_server::{TraceService, TraceServiceServer},
     ExportTraceServiceRequest, ExportTraceServiceResponse,
 };
-use std::{net::SocketAddr, sync::Mutex};
+use std::{net::SocketAddr, sync::Mutex, time::Duration};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::TcpListenerStream;
 #[cfg(feature = "gzip-tonic")]
 use tonic::codec::CompressionEncoding;
+use tonic::transport::{channel::Change, Channel, Endpoint};
 
 struct MockServer {
     tx: Mutex<mpsc::Sender<ExportTraceServiceRequest>>,
@@ -135,6 +137,63 @@ async fn smoke_tracer() {
     assert_eq!("my-test-span", first_span.name);
     let first_event = first_span.events.first().unwrap();
     assert_eq!("my-test-event", first_event.name);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn batch_exporter_follows_balanced_channel_updates() {
+    let (first, mut first_requests) = setup().await;
+    let (second, mut second_requests) = setup().await;
+    let timeout = Duration::from_secs(5);
+    let (channel, updates) = Channel::balance_channel(4);
+    let endpoint = |addr| {
+        Endpoint::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .timeout(timeout)
+    };
+    updates
+        .send(Change::Insert(first, endpoint(first)))
+        .await
+        .unwrap();
+
+    let mut metadata = tonic::metadata::MetadataMap::new();
+    metadata.insert("x-header-key", "header-value".parse().unwrap());
+    let exporter = opentelemetry_otlp::SpanExporter::builder()
+        .with_tonic()
+        .with_channel(channel)
+        .with_timeout(timeout)
+        .with_metadata(metadata)
+        .build()
+        .unwrap();
+    let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
+        .with_batch_exporter(exporter)
+        .build();
+    let tracer = provider.tracer("balanced-channel");
+
+    tracer.start("before-update").end();
+    provider.force_flush().unwrap();
+    let request = first_requests.try_recv().unwrap();
+    assert_eq!(
+        request.resource_spans[0].scope_spans[0].spans[0].name,
+        "before-update"
+    );
+
+    updates
+        .send(Change::Insert(second, endpoint(second)))
+        .await
+        .unwrap();
+    updates.send(Change::Remove(first)).await.unwrap();
+    tracer.start("after-update").end();
+    provider.force_flush().unwrap();
+    let request = second_requests.try_recv().unwrap();
+    assert_eq!(
+        request.resource_spans[0].scope_spans[0].spans[0].name,
+        "after-update"
+    );
+    assert!(matches!(
+        first_requests.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+    provider.shutdown().unwrap();
 }
 
 // Smoke test for partial success handling. We set everything up and push some

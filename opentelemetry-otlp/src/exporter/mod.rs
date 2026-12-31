@@ -497,6 +497,11 @@ mod tests {
         OTEL_EXPORTER_OTLP_COMPRESSION,
     };
 
+    /// Runs `f` with `env_vars` set, holding the process-wide `temp_env` lock.
+    ///
+    /// Tests that only read the environment, such as those building an exporter,
+    /// must also use this (with an empty `env_vars`): otherwise they can observe
+    /// variables set by tests running in parallel.
     pub(crate) fn run_env_test<T, F>(env_vars: T, f: F)
     where
         F: FnOnce(),
@@ -549,19 +554,21 @@ mod tests {
     async fn export_builder_error_invalid_grpc_endpoint() {
         use crate::{LogExporter, WithExportConfig};
 
-        // Use a URI with an explicit scheme but malformed host to ensure it
-        // fails URI parsing regardless of INSECURE scheme-prepending logic
-        let exporter_result = LogExporter::builder()
-            .with_tonic()
-            .with_endpoint("http://[invalid")
-            .with_timeout(std::time::Duration::from_secs(10))
-            .build();
+        run_env_test(vec![], || {
+            // Use a URI with an explicit scheme but malformed host to ensure it
+            // fails URI parsing regardless of INSECURE scheme-prepending logic
+            let exporter_result = LogExporter::builder()
+                .with_tonic()
+                .with_endpoint("http://[invalid")
+                .with_timeout(std::time::Duration::from_secs(10))
+                .build();
 
-        assert!(matches!(
-            exporter_result,
-            Err(crate::exporter::ExporterBuildError::InvalidConfiguration(message))
-                if message.contains("endpoint")
-        ));
+            assert!(matches!(
+                exporter_result,
+                Err(crate::exporter::ExporterBuildError::InvalidConfiguration(message))
+                    if message.contains("endpoint")
+            ));
+        });
     }
 
     #[test]

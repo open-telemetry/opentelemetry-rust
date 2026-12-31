@@ -642,8 +642,9 @@ mod tests {
             );
         };
 
-        // If users didn't provide a resource and there isn't a env var set. Use default one.
-        temp_env::with_var_unset("OTEL_RESOURCE_ATTRIBUTES", || {
+        // If users didn't provide a resource and neither OTEL_RESOURCE_ATTRIBUTES nor
+        // OTEL_SERVICE_NAME is set, use the default one.
+        temp_env::with_vars_unset(["OTEL_RESOURCE_ATTRIBUTES", "OTEL_SERVICE_NAME"], || {
             let default_config_provider = super::SdkTracerProvider::builder().build();
             let service_name = default_config_provider
                 .config()
@@ -671,9 +672,14 @@ mod tests {
         assert_eq!(custom_config_provider.config().resource.len(), 1);
 
         // If `OTEL_RESOURCE_ATTRIBUTES` is set, read them automatically
-        temp_env::with_var(
-            "OTEL_RESOURCE_ATTRIBUTES",
-            Some("key1=value1, k2, k3=value2"),
+        temp_env::with_vars(
+            [
+                (
+                    "OTEL_RESOURCE_ATTRIBUTES",
+                    Some("key1=value1, k2, k3=value2"),
+                ),
+                ("OTEL_SERVICE_NAME", None),
+            ],
             || {
                 let env_resource_provider = super::SdkTracerProvider::builder().build();
                 let service_name = env_resource_provider
@@ -695,9 +701,14 @@ mod tests {
         );
 
         // When `OTEL_RESOURCE_ATTRIBUTES` is set and also user provided config
-        temp_env::with_var(
-            "OTEL_RESOURCE_ATTRIBUTES",
-            Some("my-custom-key=env-val,k2=value2"),
+        temp_env::with_vars(
+            [
+                (
+                    "OTEL_RESOURCE_ATTRIBUTES",
+                    Some("my-custom-key=env-val,k2=value2"),
+                ),
+                ("OTEL_SERVICE_NAME", None),
+            ],
             || {
                 let user_provided_resource_config_provider = super::SdkTracerProvider::builder()
                     .with_resource(

@@ -5,10 +5,9 @@
 //! This lets us write tests that push data over OTLP (HTTP or gRPC) to the collector, and then read
 //! that data back from the filesystem to ensure everything worked out as expected.
 //!
-//! To use this module, all you need to do is call `start_collector_container()` from each
-//! of your tests, and use a single `#[dtor]` at the end of your test file to call
-//! `stop_collector_container`. Note that as cargo integration tests run a process-per-test-file,
-//! each test will get its own fresh instance of the container.
+//! Include `mod common;` in each integration test file that uses the collector and call
+//! `start_collector_container()` from each test. Tests in the same binary share a container,
+//! which the common shutdown hook removes when the binary exits.
 //!
 //! Only a single test suite can run at once, as each container has statically mapped ports, but
 //! this works nicely with the way cargo executes the suite.
@@ -19,7 +18,7 @@
 #![cfg(unix)]
 
 use anyhow::Result;
-use opentelemetry::{otel_debug, otel_info};
+use opentelemetry::otel_info;
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex, Once, OnceLock};
@@ -141,27 +140,33 @@ pub fn cleanup_file(file_path: &str) {
         .open(file_path); // ignore result, as file may not exist
 }
 
-///
-/// Shuts down our collector container. This should be run as part of each test
-/// suite shutting down!
-///
+/// Removes the shared collector after the test runtimes have shut down.
 pub fn stop_collector_container() {
-    // This is a bit heinous. We don't have an async runtime left when
-    // we hit this call, so we can't use the async methods on the testcontainers
-    // interface to shutdown.
-    // We _need_ to do this here, because otherwise we have no "all the tests in the module
-    // were complete" hook.
-    //
-    // https://github.com/testcontainers/testcontainers-rs/issues/707
-    otel_debug!(name: "stop_collector_container");
+    use std::io::Write;
+    use std::process::{Command, Stdio};
 
     if let Some(mutex_option_arc) = COLLECTOR_ARC.get() {
-        let guard = mutex_option_arc.lock().unwrap();
+        let guard = mutex_option_arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(container_arc) = &*guard {
-            std::process::Command::new("docker")
+            // There is no Tokio runtime left to use testcontainers' async API.
+            match Command::new("docker")
                 .args(["container", "rm", "-f", container_arc.id()])
-                .output()
-                .expect("failed to stop testcontainer");
+                .stdout(Stdio::null())
+                .status()
+            {
+                Ok(status) if status.success() => {}
+                Ok(status) => {
+                    let _ = writeln!(std::io::stderr(), "docker container rm failed: {status}");
+                }
+                Err(error) => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "Failed to run docker container rm: {error}"
+                    );
+                }
+            }
         }
     }
 }

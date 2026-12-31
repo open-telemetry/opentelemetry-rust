@@ -47,7 +47,8 @@ const METRIC_EXPORT_TIMEOUT_NAME: &str = "OTEL_METRIC_EXPORT_TIMEOUT";
 #[derive(Debug)]
 pub struct PeriodicReaderBuilder<E, RT> {
     interval: Duration,
-    timeout: Duration,
+    /// `None` means no timeout.
+    timeout: Option<Duration>,
     exporter: E,
     runtime: RT,
 }
@@ -60,12 +61,16 @@ where
     fn new(exporter: E, runtime: RT) -> Self {
         let interval = env::var(METRIC_EXPORT_INTERVAL_NAME)
             .ok()
-            .and_then(|v| v.parse().map(Duration::from_millis).ok())
+            .and_then(|v| v.parse().ok())
+            .filter(|millis: &u64| *millis > 0)
+            .map(Duration::from_millis)
             .unwrap_or(DEFAULT_INTERVAL);
+        // Per the spec, a timeout of 0 means no timeout, so no timer is created.
         let timeout = env::var(METRIC_EXPORT_TIMEOUT_NAME)
             .ok()
-            .and_then(|v| v.parse().map(Duration::from_millis).ok())
-            .unwrap_or(DEFAULT_TIMEOUT);
+            .and_then(|v| v.parse().ok())
+            .map(|millis: u64| (millis > 0).then(|| Duration::from_millis(millis)))
+            .unwrap_or(Some(DEFAULT_TIMEOUT));
 
         PeriodicReaderBuilder {
             interval,
@@ -99,7 +104,7 @@ where
     /// as the default.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         if !timeout.is_zero() {
-            self.timeout = timeout;
+            self.timeout = Some(timeout);
         }
         self
     }
@@ -112,9 +117,8 @@ where
             let runtime = self.runtime.clone();
             let reader = reader.clone();
             self.runtime.spawn(async move {
-                let ticker = to_interval_stream(runtime.clone(), self.interval)
-                    .skip(1) // The ticker is fired immediately, so we should skip the first one to align with the interval.
-                    .map(|_| Message::Export);
+                let ticker =
+                    to_interval_stream(runtime.clone(), self.interval).map(|_| Message::Export);
                 let messages = Box::pin(stream::select(message_receiver, ticker));
                 PeriodicReaderWorker {
                     reader,
@@ -237,7 +241,7 @@ enum ProducerOrWorker<E: PushMetricExporter> {
 
 struct PeriodicReaderWorker<E: PushMetricExporter, RT: Runtime> {
     reader: PeriodicReader<E>,
-    timeout: Duration,
+    timeout: Option<Duration>,
     runtime: RT,
     rm: ResourceMetrics,
 }
@@ -261,15 +265,20 @@ impl<E: PushMetricExporter, RT: Runtime> PeriodicReaderWorker<E, RT> {
             count = self.rm.scope_metrics.len(),
         );
         let export = self.reader.exporter.export(&self.rm);
-        let timeout = self.runtime.delay(self.timeout);
         pin_mut!(export);
+
+        // No timeout configured: await the export directly without a timer.
+        let Some(timeout_duration) = self.timeout else {
+            return export.await;
+        };
+        let timeout = self.runtime.delay(timeout_duration);
         pin_mut!(timeout);
 
         match future::select(export, timeout).await {
             Either::Left((res, _)) => {
                 res // return the status of export.
             }
-            Either::Right(_) => Err(OTelSdkError::Timeout(self.timeout)),
+            Either::Right(_) => Err(OTelSdkError::Timeout(timeout_duration)),
         }
     }
 
@@ -464,6 +473,23 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    #[cfg(feature = "rt-tokio")]
+    fn zero_interval_uses_default_and_zero_timeout_means_no_timeout() {
+        temp_env::with_vars(
+            [
+                (super::METRIC_EXPORT_INTERVAL_NAME, Some("0")),
+                (super::METRIC_EXPORT_TIMEOUT_NAME, Some("0")),
+            ],
+            || {
+                let builder =
+                    PeriodicReader::builder(InMemoryMetricExporter::default(), runtime::Tokio);
+                assert_eq!(builder.interval, super::DEFAULT_INTERVAL);
+                assert_eq!(builder.timeout, None);
+            },
+        );
+    }
+
+    #[test]
     #[cfg(feature = "rt-tokio-current-thread")]
     fn collection_triggered_by_interval_tokio_current() {
         collection_triggered_by_interval_helper(runtime::TokioCurrentThread);
@@ -526,6 +552,82 @@ mod tests {
         assert!(
             matches!(result.unwrap_err(), OTelSdkError::InternalFailure(err) if err == "reader is not registered")
         );
+    }
+
+    #[test]
+    #[cfg(feature = "rt-tokio")]
+    fn first_collection_happens_after_one_interval() {
+        use std::future::Future;
+        use std::sync::{Arc, Mutex};
+        use tokio::sync::oneshot;
+
+        type PendingDelay = (Duration, oneshot::Sender<()>);
+
+        // A runtime whose delays are released by the test, one at a time, so
+        // the number of intervals waited before the first collection can be
+        // asserted without sleeping.
+        #[derive(Clone)]
+        struct GatedRuntime {
+            pending: Arc<Mutex<mpsc::Sender<PendingDelay>>>,
+        }
+
+        impl crate::runtime::Runtime for GatedRuntime {
+            fn spawn<F>(&self, future: F)
+            where
+                F: Future<Output = ()> + Send + 'static,
+            {
+                std::thread::spawn(move || futures_executor::block_on(future));
+            }
+
+            fn delay(&self, duration: Duration) -> impl Future<Output = ()> + Send + 'static {
+                let pending = Arc::clone(&self.pending);
+                async move {
+                    let (release, released) = oneshot::channel();
+                    let sent = pending.lock().unwrap().send((duration, release));
+                    if sent.is_ok() {
+                        let _ = released.await;
+                    }
+                }
+            }
+        }
+
+        let interval = Duration::from_secs(60);
+        let (pending, waits) = mpsc::channel();
+        let runtime = GatedRuntime {
+            pending: Arc::new(Mutex::new(pending)),
+        };
+        let exporter = InMemoryMetricExporter::default();
+        let reader = PeriodicReader::builder(exporter, runtime)
+            .with_interval(interval)
+            .build();
+        let (sender, collections) = mpsc::channel();
+        let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
+        let meter = meter_provider.meter("test");
+        let _counter = meter
+            .u64_observable_counter("testcounter")
+            .with_callback(move |_| {
+                let _ = sender.send(());
+            })
+            .build();
+
+        // The worker waits one interval before it can collect.
+        let (waited, release) = waits
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the worker should wait before the first collection");
+        assert_eq!(waited, interval);
+        assert!(
+            collections.try_recv().is_err(),
+            "nothing should be collected before the interval elapses"
+        );
+
+        // Releasing the first interval is enough: the first tick must not be
+        // skipped, or the first collection would move to two intervals.
+        release
+            .send(())
+            .expect("the worker should still be running");
+        collections
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the first interval should trigger a collection");
     }
 
     fn collection_triggered_by_interval_helper<RT>(runtime: RT)
