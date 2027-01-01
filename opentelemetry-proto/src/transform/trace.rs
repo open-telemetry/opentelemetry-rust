@@ -223,7 +223,7 @@ mod span_flags_tests {
     use crate::proto::tonic::trace::v1::{Span, SpanFlags};
     use opentelemetry::trace::{SpanContext, SpanId, TraceFlags, TraceId, TraceState};
     use opentelemetry::InstrumentationScope;
-    use opentelemetry_sdk::trace::SpanData;
+    use opentelemetry_sdk::testing::trace::new_test_export_span_data;
     use std::borrow::Cow;
 
     #[test]
@@ -261,27 +261,17 @@ mod span_flags_tests {
             (TraceFlags::default(), 0x100),
             (TraceFlags::new(0x80) | TraceFlags::RANDOM, 0x102),
         ] {
-            let span_data = SpanData {
-                span_context: SpanContext::new(
-                    TraceId::from(789),
-                    SpanId::from(101112),
-                    flags,
-                    false,
-                    TraceState::default(),
-                ),
-                parent_span_id: SpanId::from(456),
-                parent_span_is_remote: false,
-                span_kind: opentelemetry::trace::SpanKind::Internal,
-                name: Cow::Borrowed("test_span"),
-                start_time: std::time::SystemTime::now(),
-                end_time: std::time::SystemTime::now(),
-                attributes: vec![],
-                dropped_attributes_count: 0,
-                events: opentelemetry_sdk::trace::SpanEvents::default(),
-                links: opentelemetry_sdk::trace::SpanLinks::default(),
-                status: opentelemetry::trace::Status::Unset,
-                instrumentation_scope: InstrumentationScope::builder("test").build(),
-            };
+            let mut span_data = new_test_export_span_data();
+            span_data.span_context = SpanContext::new(
+                TraceId::from(789),
+                SpanId::from(101112),
+                flags,
+                false,
+                TraceState::default(),
+            );
+            span_data.parent_span_id = SpanId::from(456);
+            span_data.name = Cow::Borrowed("test_span");
+            span_data.instrumentation_scope = InstrumentationScope::builder("test").build();
             let otlp_span: Span = span_data.clone().into();
             assert_eq!(otlp_span.flags, expected);
 
@@ -318,27 +308,18 @@ mod span_flags_tests {
 
     #[test]
     fn test_span_transformation_with_remote_parent() {
-        let span_data = SpanData {
-            span_context: SpanContext::new(
-                TraceId::from(789),
-                SpanId::from(101112),
-                TraceFlags::default(),
-                false,
-                TraceState::default(),
-            ),
-            parent_span_id: SpanId::from(456),
-            parent_span_is_remote: true,
-            span_kind: opentelemetry::trace::SpanKind::Internal,
-            name: Cow::Borrowed("test_span"),
-            start_time: std::time::SystemTime::now(),
-            end_time: std::time::SystemTime::now(),
-            attributes: vec![],
-            dropped_attributes_count: 0,
-            events: opentelemetry_sdk::trace::SpanEvents::default(),
-            links: opentelemetry_sdk::trace::SpanLinks::default(),
-            status: opentelemetry::trace::Status::Unset,
-            instrumentation_scope: InstrumentationScope::builder("test").build(),
-        };
+        let mut span_data = new_test_export_span_data();
+        span_data.span_context = SpanContext::new(
+            TraceId::from(789),
+            SpanId::from(101112),
+            TraceFlags::default(),
+            false,
+            TraceState::default(),
+        );
+        span_data.parent_span_id = SpanId::from(456);
+        span_data.parent_span_is_remote = true;
+        span_data.name = Cow::Borrowed("test_span");
+        span_data.instrumentation_scope = InstrumentationScope::builder("test").build();
 
         let otlp_span: Span = span_data.into();
         assert_eq!(
@@ -365,7 +346,7 @@ mod tests {
     use opentelemetry::InstrumentationScope;
     use opentelemetry::KeyValue;
     use opentelemetry_sdk::resource::Resource;
-    use opentelemetry_sdk::trace::{SpanData, SpanEvents, SpanLinks};
+    use opentelemetry_sdk::testing::trace::new_test_export_span_data;
     use std::borrow::Cow;
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -388,59 +369,50 @@ mod tests {
             .with_schema_url("https://example.com/scope/1")
             .with_attributes([KeyValue::new("scope.attr", true)])
             .build();
-        let span_data = SpanData {
-            span_context: SpanContext::new(
-                TraceId::from(0x1122_3344_5566_7788_99aa_bbcc_ddee_ff00),
-                SpanId::from(0x1020_3040_5060_7080),
+        let mut span_data = new_test_export_span_data();
+        span_data.span_context = SpanContext::new(
+            TraceId::from(0x1122_3344_5566_7788_99aa_bbcc_ddee_ff00),
+            SpanId::from(0x1020_3040_5060_7080),
+            TraceFlags::SAMPLED,
+            false,
+            "vendor=span".parse().unwrap(),
+        );
+        span_data.parent_span_id = SpanId::from(0x8877_6655_4433_2211);
+        span_data.parent_span_is_remote = true;
+        span_data.span_kind = SpanKind::Server;
+        span_data.name = Cow::Borrowed("contract span");
+        span_data.start_time = start_time;
+        span_data.end_time = end_time;
+        span_data.attributes = vec![
+            KeyValue::new("str", "value"),
+            KeyValue::new("bool", true),
+            KeyValue::new("int", 42_i64),
+            KeyValue::new("float", 3.5_f64),
+        ];
+        span_data.dropped_attributes_count = 2;
+        span_data.events.events = vec![Event::new(
+            "exception",
+            UNIX_EPOCH + Duration::from_nanos(1_500),
+            vec![KeyValue::new("handled", false)],
+            3,
+        )];
+        span_data.events.dropped_count = 4;
+        span_data.links.links = vec![Link::new(
+            SpanContext::new(
+                TraceId::from(0x2233_4455_6677_8899_aabb_ccdd_eeff_0011),
+                SpanId::from(0x2030_4050_6070_8090),
                 TraceFlags::SAMPLED,
-                false,
-                "vendor=span".parse().unwrap(),
+                true,
+                "vendor=link".parse().unwrap(),
             ),
-            parent_span_id: SpanId::from(0x8877_6655_4433_2211),
-            parent_span_is_remote: true,
-            span_kind: SpanKind::Server,
-            name: Cow::Borrowed("contract span"),
-            start_time,
-            end_time,
-            attributes: vec![
-                KeyValue::new("str", "value"),
-                KeyValue::new("bool", true),
-                KeyValue::new("int", 42_i64),
-                KeyValue::new("float", 3.5_f64),
-            ],
-            dropped_attributes_count: 2,
-            events: {
-                let mut events = SpanEvents::default();
-                events.events = vec![Event::new(
-                    "exception",
-                    UNIX_EPOCH + Duration::from_nanos(1_500),
-                    vec![KeyValue::new("handled", false)],
-                    3,
-                )];
-                events.dropped_count = 4;
-                events
-            },
-            links: {
-                let mut links = SpanLinks::default();
-                links.links = vec![Link::new(
-                    SpanContext::new(
-                        TraceId::from(0x2233_4455_6677_8899_aabb_ccdd_eeff_0011),
-                        SpanId::from(0x2030_4050_6070_8090),
-                        TraceFlags::SAMPLED,
-                        true,
-                        "vendor=link".parse().unwrap(),
-                    ),
-                    vec![KeyValue::new("link.attr", "linked")],
-                    5,
-                )];
-                links.dropped_count = 6;
-                links
-            },
-            status: Status::Error {
-                description: "failed".into(),
-            },
-            instrumentation_scope: scope,
+            vec![KeyValue::new("link.attr", "linked")],
+            5,
+        )];
+        span_data.links.dropped_count = 6;
+        span_data.status = Status::Error {
+            description: "failed".into(),
         };
+        span_data.instrumentation_scope = scope;
         let resource = Resource::builder_empty()
             .with_schema_url(
                 [KeyValue::new("service.name", "checkout")],
@@ -538,26 +510,20 @@ mod tests {
                 .with_attributes(attributes)
                 .build()
         };
-        let make_span = |id, instrumentation_scope| SpanData {
-            span_context: SpanContext::new(
+        let make_span = |id, instrumentation_scope| {
+            let mut span_data = new_test_export_span_data();
+            span_data.span_context = SpanContext::new(
                 TraceId::from_bytes([1; 16]),
                 SpanId::from(id),
                 TraceFlags::default(),
                 false,
                 TraceState::default(),
-            ),
-            parent_span_id: SpanId::INVALID,
-            parent_span_is_remote: false,
-            span_kind: SpanKind::Internal,
-            name: "batch span".into(),
-            start_time: UNIX_EPOCH + Duration::from_nanos(1_000),
-            end_time: UNIX_EPOCH + Duration::from_nanos(2_500),
-            attributes: vec![],
-            dropped_attributes_count: 0,
-            events: SpanEvents::default(),
-            links: SpanLinks::default(),
-            status: Status::Unset,
-            instrumentation_scope,
+            );
+            span_data.name = "batch span".into();
+            span_data.start_time = UNIX_EPOCH + Duration::from_nanos(1_000);
+            span_data.end_time = UNIX_EPOCH + Duration::from_nanos(2_500);
+            span_data.instrumentation_scope = instrumentation_scope;
+            span_data
         };
         // Attribute insertion order does not change an instrumentation scope's identity.
         let attributes_ab =
@@ -730,27 +696,18 @@ mod tests {
             .with_schema_url("http://instrumentation-schema")
             .build();
 
-        let span_data = SpanData {
-            span_context: SpanContext::new(
-                TraceId::from(123),
-                SpanId::from(456),
-                TraceFlags::default(),
-                false,
-                TraceState::default(),
-            ),
-            parent_span_id: SpanId::from(0),
-            parent_span_is_remote: false,
-            span_kind: SpanKind::Internal,
-            name: Cow::Borrowed("test_span"),
-            start_time: now(),
-            end_time: now() + Duration::from_secs(1),
-            attributes: vec![],
-            dropped_attributes_count: 0,
-            events: SpanEvents::default(),
-            links: SpanLinks::default(),
-            status: Status::Unset,
-            instrumentation_scope,
-        };
+        let mut span_data = new_test_export_span_data();
+        span_data.span_context = SpanContext::new(
+            TraceId::from(123),
+            SpanId::from(456),
+            TraceFlags::default(),
+            false,
+            TraceState::default(),
+        );
+        span_data.name = Cow::Borrowed("test_span");
+        span_data.start_time = now();
+        span_data.end_time = now() + Duration::from_secs(1);
+        span_data.instrumentation_scope = instrumentation_scope;
 
         let resource: ResourceAttributesWithSchema = (&resource).into();
         let grouped_spans = crate::transform::trace::tonic::group_spans_by_resource_and_scope(

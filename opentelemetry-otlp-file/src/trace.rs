@@ -127,34 +127,32 @@ mod tests {
     use opentelemetry::{InstrumentationScope, KeyValue};
     use opentelemetry_proto::tonic::common::v1::any_value;
     use opentelemetry_sdk::error::OTelSdkError;
-    use opentelemetry_sdk::trace::{SdkTracerProvider, SpanEvents, SpanExporter as _, SpanLinks};
+    use opentelemetry_sdk::testing::trace::new_test_export_span_data;
+    use opentelemetry_sdk::trace::{SdkTracerProvider, SpanExporter as _};
     use serde_json::{json, Value};
     use std::borrow::Cow;
     use std::time::{Duration, SystemTime};
 
     fn span(name: &'static str, scope: &'static str) -> SpanData {
-        SpanData {
-            span_context: SpanContext::new(
-                TraceId::from(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10),
-                SpanId::from(0x1112_1314_1516_1718),
-                TraceFlags::SAMPLED,
-                false,
-                TraceState::default(),
-            ),
-            parent_span_id: SpanId::INVALID,
-            parent_span_is_remote: false,
-            span_kind: SpanKind::Server,
-            name: Cow::Borrowed(name),
-            // Multiples of 100 ns, the resolution of `SystemTime` on Windows.
-            start_time: SystemTime::UNIX_EPOCH + Duration::from_nanos(1_581_452_772_000_000_300),
-            end_time: SystemTime::UNIX_EPOCH + Duration::from_nanos(1_581_452_773_000_000_700),
-            attributes: vec![KeyValue::new("http.response.status_code", 200)],
-            dropped_attributes_count: 0,
-            events: SpanEvents::default(),
-            links: SpanLinks::default(),
-            status: Status::Ok,
-            instrumentation_scope: InstrumentationScope::builder(scope).build(),
-        }
+        let mut span_data = new_test_export_span_data();
+        span_data.span_context = SpanContext::new(
+            TraceId::from(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10),
+            SpanId::from(0x1112_1314_1516_1718),
+            TraceFlags::SAMPLED,
+            false,
+            TraceState::default(),
+        );
+        span_data.span_kind = SpanKind::Server;
+        span_data.name = Cow::Borrowed(name);
+        // Multiples of 100 ns, the resolution of `SystemTime` on Windows.
+        span_data.start_time =
+            SystemTime::UNIX_EPOCH + Duration::from_nanos(1_581_452_772_000_000_300);
+        span_data.end_time =
+            SystemTime::UNIX_EPOCH + Duration::from_nanos(1_581_452_773_000_000_700);
+        span_data.attributes = vec![KeyValue::new("http.response.status_code", 200)];
+        span_data.status = Status::Ok;
+        span_data.instrumentation_scope = InstrumentationScope::builder(scope).build();
+        span_data
     }
 
     fn resource() -> Resource {

@@ -29,6 +29,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 futures-executor = { workspace = true }
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 opentelemetry-appender-tracing = { workspace = true }
 tempfile = { workspace = true }
 temp-env = { workspace = true }
