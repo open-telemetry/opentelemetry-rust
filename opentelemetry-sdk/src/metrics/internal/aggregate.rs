@@ -1,20 +1,15 @@
+#[cfg(feature = "experimental_metrics_bound_instruments")]
+use std::marker;
 use std::{
-    collections::hash_map::RandomState,
-    marker,
     mem::replace,
     ops::DerefMut,
     sync::{Arc, Mutex},
     time::SystemTime,
 };
 
-use crate::metrics::{data::AggregatedMetrics, Temporality};
+use crate::metrics::data::AggregatedMetrics;
 use opentelemetry::time::now;
 use opentelemetry::KeyValue;
-
-use super::{
-    exponential_histogram::ExpoHistogram, histogram::Histogram, last_value::LastValue,
-    precomputed_sum::PrecomputedSum, sum::Sum, AttributeBuildHasher, Number, SharedFactory,
-};
 
 /// Receives measurements to be aggregated.
 pub(crate) trait Measure<T>: Send + Sync + 'static {
@@ -90,7 +85,7 @@ pub(crate) struct AggregateTime {
     pub current: SystemTime,
 }
 
-/// Initialized [`AggregateTime`] for specific [`Temporality`]
+/// Initialized [`AggregateTime`] for specific [`crate::metrics::Temporality`]
 pub(crate) struct AggregateTimeInitiator(Mutex<SystemTime>);
 
 impl AggregateTimeInitiator {
@@ -146,132 +141,15 @@ impl AttributeSetFilter {
             run(attrs);
         };
     }
-}
 
-/// Builds aggregate functions
-pub(crate) struct AggregateBuilder<T, S = RandomState> {
-    /// The temporality used for the returned aggregate functions.
-    temporality: Temporality,
-
-    /// The attribute filter the aggregate function will use on the input of
-    /// measurements.
-    filter: AttributeSetFilter,
-
-    /// Cardinality limit for the metric stream
-    cardinality_limit: usize,
-
-    /// Creates the hasher used to look up attribute sets in each aggregation's
-    /// value map
-    make_hasher: SharedFactory<S>,
-
-    _marker: marker::PhantomData<T>,
-}
-
-#[cfg(test)]
-impl<T: Number> AggregateBuilder<T> {
-    pub(crate) fn new(
-        temporality: Temporality,
-        filter: Option<Filter>,
-        cardinality_limit: usize,
-    ) -> Self {
-        Self::with_hasher(
-            temporality,
-            filter,
-            cardinality_limit,
-            Arc::new(RandomState::new),
-        )
-    }
-}
-
-impl<T: Number, S: AttributeBuildHasher> AggregateBuilder<T, S> {
-    pub(crate) fn with_hasher(
-        temporality: Temporality,
-        filter: Option<Filter>,
-        cardinality_limit: usize,
-        make_hasher: SharedFactory<S>,
-    ) -> Self {
-        AggregateBuilder {
-            temporality,
-            filter: AttributeSetFilter::new(filter),
-            cardinality_limit,
-            make_hasher,
-            _marker: marker::PhantomData,
+    /// The attributes of `attrs` this filter removes — the complement of what
+    /// [`Self::apply`] keeps. Empty, without allocating, when no filter is set.
+    #[cfg(feature = "metrics_exemplars")]
+    pub(crate) fn dropped(&self, attrs: &[KeyValue]) -> Vec<KeyValue> {
+        match &self.filter {
+            Some(filter) => attrs.iter().filter(|kv| !filter(kv)).cloned().collect(),
+            None => Vec::new(),
         }
-    }
-
-    /// Builds a last-value aggregate function input and output.
-    pub(crate) fn last_value(&self, overwrite_temporality: Option<Temporality>) -> AggregateFns<T> {
-        LastValue::new(
-            overwrite_temporality.unwrap_or(self.temporality),
-            self.filter.clone(),
-            self.cardinality_limit,
-            self.make_hasher.clone(),
-        )
-        .into()
-    }
-
-    /// Builds a precomputed sum aggregate function input and output.
-    pub(crate) fn precomputed_sum(&self, monotonic: bool) -> AggregateFns<T> {
-        PrecomputedSum::new(
-            self.temporality,
-            self.filter.clone(),
-            monotonic,
-            self.cardinality_limit,
-            self.make_hasher.clone(),
-        )
-        .into()
-    }
-
-    /// Builds a sum aggregate function input and output.
-    pub(crate) fn sum(&self, monotonic: bool) -> AggregateFns<T> {
-        Sum::new(
-            self.temporality,
-            self.filter.clone(),
-            monotonic,
-            self.cardinality_limit,
-            self.make_hasher.clone(),
-        )
-        .into()
-    }
-
-    /// Builds a histogram aggregate function input and output.
-    pub(crate) fn explicit_bucket_histogram(
-        &self,
-        boundaries: Vec<f64>,
-        record_min_max: bool,
-        record_sum: bool,
-    ) -> AggregateFns<T> {
-        Histogram::new(
-            self.temporality,
-            self.filter.clone(),
-            boundaries,
-            record_min_max,
-            record_sum,
-            self.cardinality_limit,
-            self.make_hasher.clone(),
-        )
-        .into()
-    }
-
-    /// Builds an exponential histogram aggregate function input and output.
-    pub(crate) fn exponential_bucket_histogram(
-        &self,
-        max_size: u32,
-        max_scale: i8,
-        record_min_max: bool,
-        record_sum: bool,
-    ) -> AggregateFns<T> {
-        ExpoHistogram::new(
-            self.temporality,
-            self.filter.clone(),
-            max_size,
-            max_scale,
-            record_min_max,
-            record_sum,
-            self.cardinality_limit,
-            self.make_hasher.clone(),
-        )
-        .into()
     }
 }
 
@@ -283,15 +161,21 @@ mod tests {
     };
     use std::vec;
 
+    use super::super::{AggregateBuilder, ExemplarSampler};
     use super::*;
+    use crate::metrics::Temporality;
 
     const CARDINALITY_LIMIT_DEFAULT: usize = 2000;
 
     #[test]
     fn last_value_aggregation() {
-        let AggregateFns { measure, collect } =
-            AggregateBuilder::<u64>::new(Temporality::Cumulative, None, CARDINALITY_LIMIT_DEFAULT)
-                .last_value(None);
+        let AggregateFns { measure, collect } = AggregateBuilder::<u64>::new(
+            Temporality::Cumulative,
+            None,
+            CARDINALITY_LIMIT_DEFAULT,
+            ExemplarSampler::default(),
+        )
+        .last_value(None);
         let mut a = MetricData::Gauge(Gauge {
             data_points: vec![GaugeDataPoint {
                 attributes: vec![KeyValue::new("a", 1)],
@@ -320,9 +204,13 @@ mod tests {
     #[test]
     fn precomputed_sum_aggregation() {
         for temporality in [Temporality::Delta, Temporality::Cumulative] {
-            let AggregateFns { measure, collect } =
-                AggregateBuilder::<u64>::new(temporality, None, CARDINALITY_LIMIT_DEFAULT)
-                    .precomputed_sum(true);
+            let AggregateFns { measure, collect } = AggregateBuilder::<u64>::new(
+                temporality,
+                None,
+                CARDINALITY_LIMIT_DEFAULT,
+                ExemplarSampler::default(),
+            )
+            .precomputed_sum(true);
             let mut a = MetricData::Sum(Sum {
                 data_points: vec![
                     SumDataPoint {
@@ -367,9 +255,13 @@ mod tests {
     #[test]
     fn sum_aggregation() {
         for temporality in [Temporality::Delta, Temporality::Cumulative] {
-            let AggregateFns { measure, collect } =
-                AggregateBuilder::<u64>::new(temporality, None, CARDINALITY_LIMIT_DEFAULT)
-                    .sum(true);
+            let AggregateFns { measure, collect } = AggregateBuilder::<u64>::new(
+                temporality,
+                None,
+                CARDINALITY_LIMIT_DEFAULT,
+                ExemplarSampler::default(),
+            )
+            .sum(true);
             let mut a = MetricData::Sum(Sum {
                 data_points: vec![
                     SumDataPoint {
@@ -414,9 +306,13 @@ mod tests {
     #[test]
     fn explicit_bucket_histogram_aggregation() {
         for temporality in [Temporality::Delta, Temporality::Cumulative] {
-            let AggregateFns { measure, collect } =
-                AggregateBuilder::<u64>::new(temporality, None, CARDINALITY_LIMIT_DEFAULT)
-                    .explicit_bucket_histogram(vec![1.0], true, true);
+            let AggregateFns { measure, collect } = AggregateBuilder::<u64>::new(
+                temporality,
+                None,
+                CARDINALITY_LIMIT_DEFAULT,
+                ExemplarSampler::default(),
+            )
+            .explicit_bucket_histogram(vec![1.0], true, true);
             let mut a = MetricData::Histogram(Histogram {
                 data_points: vec![HistogramDataPoint {
                     attributes: vec![KeyValue::new("a1", 1)],
@@ -462,9 +358,13 @@ mod tests {
     #[test]
     fn exponential_histogram_aggregation() {
         for temporality in [Temporality::Delta, Temporality::Cumulative] {
-            let AggregateFns { measure, collect } =
-                AggregateBuilder::<u64>::new(temporality, None, CARDINALITY_LIMIT_DEFAULT)
-                    .exponential_bucket_histogram(4, 20, true, true);
+            let AggregateFns { measure, collect } = AggregateBuilder::<u64>::new(
+                temporality,
+                None,
+                CARDINALITY_LIMIT_DEFAULT,
+                ExemplarSampler::default(),
+            )
+            .exponential_bucket_histogram(4, 20, true, true);
             let mut a = MetricData::ExponentialHistogram(ExponentialHistogram {
                 data_points: vec![ExponentialHistogramDataPoint {
                     attributes: vec![KeyValue::new("a1", 1)],
