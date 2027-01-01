@@ -21,6 +21,8 @@ pub struct Resource {
     /// Note: keys in the references MUST exist in attributes of this message.
     ///
     /// Status: \[Development\]
+    ///
+    /// \[Since v1.6.0\]
     #[prost(message, repeated, tag = "3")]
     pub entity_refs: ::prost::alloc::vec::Vec<super::super::common::v1::EntityRef>,
 }
