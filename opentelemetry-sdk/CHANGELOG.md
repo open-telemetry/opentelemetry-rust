@@ -2,6 +2,10 @@
 
 ## vNext
 
+- Fix `JaegerRemoteSampler` ignoring rate limiting strategies. The
+  `RATE_LIMITING` strategy type sent by Jaeger was not recognized, so the
+  response failed to parse and the sampler kept its previous strategy or the
+  default sampler.
 - Fix `SdkMeterProvider::shutdown_with_timeout()` ignoring its `timeout` argument.
   The timeout is now passed to the metric readers and, for `PeriodicReader`,
   used to bound how long the caller waits and passed on to the exporter's

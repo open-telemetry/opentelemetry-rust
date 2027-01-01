@@ -79,7 +79,7 @@ pub(crate) struct SamplingStrategyParameters {
 
 /// See description of the SamplingStrategyResponse.strategyType field.
 #[derive(serde::Serialize, serde::Deserialize, PartialOrd, PartialEq)]
-#[serde(rename_all = "UPPERCASE")]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub(crate) enum SamplingStrategyType {
     Probabilistic,
     RateLimiting,
