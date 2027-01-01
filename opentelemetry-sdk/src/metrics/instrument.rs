@@ -305,7 +305,7 @@ fn validate_bucket_boundaries(boundaries: &[f64]) -> Result<(), String> {
 
 /// Describes the stream of data an instrument produces. Used in `with_view`
 /// methods on `MeterProviderBuilder` to customize the metric output.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Stream {
     /// The human-readable identifier of the stream.
     pub(crate) name: Option<Cow<'static, str>>,

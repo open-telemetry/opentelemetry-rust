@@ -2717,6 +2717,29 @@ mod tests {
         )
     }
 
+    #[test]
+    fn view_test_reuse_prebuilt_stream_by_cloning() {
+        // A validated Stream can be built once and cloned inside the view
+        // closure, avoiding repeated fallible construction.
+        let prebuilt = Stream::builder()
+            .with_name("my_counter_renamed")
+            .build()
+            .unwrap();
+
+        test_view_customization(
+            move |i| {
+                if i.name() == "my_counter" {
+                    Some(prebuilt.clone())
+                } else {
+                    None
+                }
+            },
+            "my_counter_renamed",
+            "my_unit",
+            "my_description",
+        );
+    }
+
     /// Helper function to test view customizations
     fn test_view_customization<F>(
         view_function: F,

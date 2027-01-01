@@ -2,6 +2,9 @@
 
 ## vNext
 
+- `metrics`: `Stream` now implements `Clone`, allowing a validated stream to be
+  reused from a view closure.
+  ([#3820](https://github.com/open-telemetry/opentelemetry-rust/issues/3820))
 - Fix `SdkMeterProvider::shutdown_with_timeout()` ignoring its `timeout` argument.
   The timeout is now passed to the metric readers and, for `PeriodicReader`,
   used to bound how long the caller waits and passed on to the exporter's
