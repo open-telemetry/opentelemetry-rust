@@ -5,6 +5,19 @@
 - Added `sum_if_recorded` accessors to histogram data points so exporters can
   distinguish an unrecorded sum from a recorded zero.
   ([#3804](https://github.com/open-telemetry/opentelemetry-rust/issues/3804))
+- Fix `SdkMeterProvider::shutdown_with_timeout()` ignoring its `timeout` argument.
+  The timeout is now passed to the metric readers and, for `PeriodicReader`,
+  used to bound how long the caller waits and passed on to the exporter's
+  `shutdown_with_timeout()`. Previously a hardcoded 5 seconds was used.
+  [#2574](https://github.com/open-telemetry/opentelemetry-rust/issues/2574)
+- Fix a panic in the `Base2ExponentialHistogram` aggregation when one stream
+  records both a subnormal value and a value near `f64::MAX` at a `max_scale`
+  of 20: the distance between the two buckets overflowed `i32`.
+  ([#3905](https://github.com/open-telemetry/opentelemetry-rust/pull/3905))
+- Fixed metric data points sometimes being exported with duplicate attribute
+  keys, or with attributes in the caller's order instead of sorted order, when
+  a measurement repeated a key or listed its attributes unsorted. Collection now
+  always exports the deduplicated, sorted attribute set.
 - `Resource::builder()` now gives `OTEL_SERVICE_NAME` precedence over
   `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, as the Resource SDK
   specification and the crate documentation require. Previously the value from

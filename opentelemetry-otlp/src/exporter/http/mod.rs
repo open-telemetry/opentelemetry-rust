@@ -1738,32 +1738,40 @@ mod tests {
         #[test]
         fn test_build_span_exporter_with_gzip_without_feature() {
             use super::super::HttpExporterBuilder;
+            use crate::exporter::tests::run_env_test;
             use crate::{ExporterBuildError, WithHttpConfig};
 
-            let builder = HttpExporterBuilder::default().with_compression(crate::Compression::Gzip);
+            run_env_test(vec![], || {
+                let builder =
+                    HttpExporterBuilder::default().with_compression(crate::Compression::Gzip);
 
-            let result = builder.build_span_exporter();
-            assert!(matches!(
-                result,
-                Err(ExporterBuildError::InvalidConfiguration(message))
-                    if message.contains("gzip-http")
-            ));
+                let result = builder.build_span_exporter();
+                assert!(matches!(
+                    result,
+                    Err(ExporterBuildError::InvalidConfiguration(message))
+                        if message.contains("gzip-http")
+                ));
+            });
         }
 
         #[cfg(all(feature = "trace", not(feature = "zstd-http")))]
         #[test]
         fn test_build_span_exporter_with_zstd_without_feature() {
             use super::super::HttpExporterBuilder;
+            use crate::exporter::tests::run_env_test;
             use crate::{ExporterBuildError, WithHttpConfig};
 
-            let builder = HttpExporterBuilder::default().with_compression(crate::Compression::Zstd);
+            run_env_test(vec![], || {
+                let builder =
+                    HttpExporterBuilder::default().with_compression(crate::Compression::Zstd);
 
-            let result = builder.build_span_exporter();
-            assert!(matches!(
-                result,
-                Err(ExporterBuildError::InvalidConfiguration(message))
-                    if message.contains("zstd-http")
-            ));
+                let result = builder.build_span_exporter();
+                assert!(matches!(
+                    result,
+                    Err(ExporterBuildError::InvalidConfiguration(message))
+                        if message.contains("zstd-http")
+                ));
+            });
         }
 
         #[test]
