@@ -52,7 +52,7 @@ pub mod any_value {
         /// Profiling signal and process the data as if this value were absent or
         /// empty, ignoring its semantic content for the non-Profiling signal.
         ///
-        /// Status: \[Development\]
+        /// Status: \[Alpha\]
         #[prost(int32, tag = "8")]
         StringValueStrindex(i32),
     }
@@ -97,7 +97,7 @@ pub struct KeyValueList {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct KeyValue {
     /// The key name of the pair.
-    /// key_ref MUST NOT be set if key is used.
+    /// key_strindex MUST NOT be set if key is used.
     #[prost(string, tag = "1")]
     pub key: ::prost::alloc::string::String,
     /// The value of the pair.
@@ -113,7 +113,7 @@ pub struct KeyValue {
     /// Profiling signal and process the data as if this value were absent or
     /// empty, ignoring its semantic content for the non-Profiling signal.
     ///
-    /// Status: \[Development\]
+    /// Status: \[Alpha\]
     #[prost(int32, tag = "3")]
     #[cfg_attr(
         feature = "with-serde",

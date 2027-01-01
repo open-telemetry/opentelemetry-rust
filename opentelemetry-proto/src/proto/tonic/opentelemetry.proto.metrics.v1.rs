@@ -188,7 +188,7 @@ pub struct Metric {
     #[prost(string, tag = "2")]
     pub description: ::prost::alloc::string::String,
     /// The unit in which the metric value is reported. Follows the format
-    /// described by <https://unitsofmeasure.org/ucum.html.>
+    /// described by <https://ucum.org/ucum> and <https://units-of-measurement.org/>
     #[prost(string, tag = "3")]
     pub unit: ::prost::alloc::string::String,
     /// Additional metadata attributes that describe the metric. \[Optional\].
