@@ -2,6 +2,9 @@
 
 ## vNext
 
+- Added `sum_if_recorded` accessors to histogram data points so exporters can
+  distinguish an unrecorded sum from a recorded zero.
+  ([#3804](https://github.com/open-telemetry/opentelemetry-rust/issues/3804))
 - Fix `SdkMeterProvider::shutdown_with_timeout()` ignoring its `timeout` argument.
   The timeout is now passed to the metric readers and, for `PeriodicReader`,
   used to bound how long the caller waits and passed on to the exporter's
