@@ -2,19 +2,19 @@
 mod json_serde {
     #[cfg(feature = "logs")]
     use opentelemetry_proto::tonic::collector::logs::v1::{
-        ExportLogsServiceRequest, ExportLogsServiceResponse,
+        ExportLogsPartialSuccess, ExportLogsServiceRequest, ExportLogsServiceResponse,
     };
     #[cfg(feature = "metrics")]
     use opentelemetry_proto::tonic::collector::metrics::v1::{
-        ExportMetricsServiceRequest, ExportMetricsServiceResponse,
+        ExportMetricsPartialSuccess, ExportMetricsServiceRequest, ExportMetricsServiceResponse,
     };
     #[cfg(feature = "profiles")]
     use opentelemetry_proto::tonic::collector::profiles::v1development::{
-        ExportProfilesServiceRequest, ExportProfilesServiceResponse,
+        ExportProfilesPartialSuccess, ExportProfilesServiceRequest, ExportProfilesServiceResponse,
     };
     #[cfg(feature = "trace")]
     use opentelemetry_proto::tonic::collector::trace::v1::{
-        ExportTraceServiceRequest, ExportTraceServiceResponse,
+        ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse,
     };
     use opentelemetry_proto::tonic::common::v1::any_value::Value;
     use opentelemetry_proto::tonic::common::v1::{
@@ -1544,6 +1544,70 @@ mod json_serde {
             assert_eq!(partial_success.rejected_log_records, 1);
             assert!(partial_success.error_message.is_empty());
         }
+
+        #[test]
+        fn deserialize_partial_success_with_string_rejected_log_records() {
+            for (json, expected_count, expected_error) in [
+                (
+                    r#"{"partialSuccess":{"rejectedLogRecords":"1","errorMessage":"backend warning"}}"#,
+                    1_i64,
+                    "backend warning",
+                ),
+                (
+                    r#"{"partialSuccess":{"rejectedLogRecords":"9223372036854775807"}}"#,
+                    i64::MAX,
+                    "",
+                ),
+            ] {
+                let response: ExportLogsServiceResponse =
+                    serde_json::from_str(json).expect("string-encoded int64 must deserialize");
+                let partial_success = response
+                    .partial_success
+                    .expect("partial success must be present");
+                assert_eq!(
+                    partial_success.rejected_log_records, expected_count,
+                    "{json}"
+                );
+                assert_eq!(partial_success.error_message, expected_error, "{json}");
+            }
+        }
+
+        #[test]
+        fn serialize_partial_success_encodes_rejected_log_records_as_string() {
+            let response = ExportLogsServiceResponse {
+                partial_success: Some(ExportLogsPartialSuccess {
+                    rejected_log_records: i64::MAX,
+                    error_message: String::from("backend warning"),
+                }),
+            };
+            let json = serde_json::to_value(&response).expect("serialization must succeed");
+            assert_eq!(
+                json["partialSuccess"]["rejectedLogRecords"],
+                "9223372036854775807"
+            );
+
+            let encoded = serde_json::to_string(&response).expect("serialization must succeed");
+            let decoded: ExportLogsServiceResponse =
+                serde_json::from_str(&encoded).expect("round-trip deserialization must succeed");
+            assert_eq!(decoded, response);
+        }
+
+        #[test]
+        fn reject_invalid_partial_success_rejected_log_records() {
+            for json in [
+                r#"{"partialSuccess":{"rejectedLogRecords":""}}"#,
+                r#"{"partialSuccess":{"rejectedLogRecords":"9223372036854775808"}}"#,
+                r#"{"partialSuccess":{"rejectedLogRecords":9223372036854775808}}"#,
+                r#"{"partialSuccess":{"rejectedLogRecords":"invalid"}}"#,
+                r#"{"partialSuccess":{"rejectedLogRecords":true}}"#,
+                r#"{"partialSuccess":{"rejectedLogRecords":1.5}}"#,
+            ] {
+                assert!(
+                    serde_json::from_str::<ExportLogsServiceResponse>(json).is_err(),
+                    "expected error for {json}"
+                );
+            }
+        }
     }
 
     #[cfg(feature = "trace")]
@@ -1590,6 +1654,67 @@ mod json_serde {
 
             assert_eq!(partial_success.rejected_spans, 1);
             assert!(partial_success.error_message.is_empty());
+        }
+
+        #[test]
+        fn deserialize_partial_success_with_string_rejected_spans() {
+            for (json, expected_count, expected_error) in [
+                (
+                    r#"{"partialSuccess":{"rejectedSpans":"1","errorMessage":"backend warning"}}"#,
+                    1_i64,
+                    "backend warning",
+                ),
+                (
+                    r#"{"partialSuccess":{"rejectedSpans":"9223372036854775807"}}"#,
+                    i64::MAX,
+                    "",
+                ),
+            ] {
+                let response: ExportTraceServiceResponse =
+                    serde_json::from_str(json).expect("string-encoded int64 must deserialize");
+                let partial_success = response
+                    .partial_success
+                    .expect("partial success must be present");
+                assert_eq!(partial_success.rejected_spans, expected_count, "{json}");
+                assert_eq!(partial_success.error_message, expected_error, "{json}");
+            }
+        }
+
+        #[test]
+        fn serialize_partial_success_encodes_rejected_spans_as_string() {
+            let response = ExportTraceServiceResponse {
+                partial_success: Some(ExportTracePartialSuccess {
+                    rejected_spans: i64::MAX,
+                    error_message: String::from("backend warning"),
+                }),
+            };
+            let json = serde_json::to_value(&response).expect("serialization must succeed");
+            assert_eq!(
+                json["partialSuccess"]["rejectedSpans"],
+                "9223372036854775807"
+            );
+
+            let encoded = serde_json::to_string(&response).expect("serialization must succeed");
+            let decoded: ExportTraceServiceResponse =
+                serde_json::from_str(&encoded).expect("round-trip deserialization must succeed");
+            assert_eq!(decoded, response);
+        }
+
+        #[test]
+        fn reject_invalid_partial_success_rejected_spans() {
+            for json in [
+                r#"{"partialSuccess":{"rejectedSpans":""}}"#,
+                r#"{"partialSuccess":{"rejectedSpans":"9223372036854775808"}}"#,
+                r#"{"partialSuccess":{"rejectedSpans":9223372036854775808}}"#,
+                r#"{"partialSuccess":{"rejectedSpans":"invalid"}}"#,
+                r#"{"partialSuccess":{"rejectedSpans":true}}"#,
+                r#"{"partialSuccess":{"rejectedSpans":1.5}}"#,
+            ] {
+                assert!(
+                    serde_json::from_str::<ExportTraceServiceResponse>(json).is_err(),
+                    "expected error for {json}"
+                );
+            }
         }
     }
 
@@ -1638,6 +1763,70 @@ mod json_serde {
             assert_eq!(partial_success.rejected_data_points, 1);
             assert!(partial_success.error_message.is_empty());
         }
+
+        #[test]
+        fn deserialize_partial_success_with_string_rejected_data_points() {
+            for (json, expected_count, expected_error) in [
+                (
+                    r#"{"partialSuccess":{"rejectedDataPoints":"1","errorMessage":"backend warning"}}"#,
+                    1_i64,
+                    "backend warning",
+                ),
+                (
+                    r#"{"partialSuccess":{"rejectedDataPoints":"9223372036854775807"}}"#,
+                    i64::MAX,
+                    "",
+                ),
+            ] {
+                let response: ExportMetricsServiceResponse =
+                    serde_json::from_str(json).expect("string-encoded int64 must deserialize");
+                let partial_success = response
+                    .partial_success
+                    .expect("partial success must be present");
+                assert_eq!(
+                    partial_success.rejected_data_points, expected_count,
+                    "{json}"
+                );
+                assert_eq!(partial_success.error_message, expected_error, "{json}");
+            }
+        }
+
+        #[test]
+        fn serialize_partial_success_encodes_rejected_data_points_as_string() {
+            let response = ExportMetricsServiceResponse {
+                partial_success: Some(ExportMetricsPartialSuccess {
+                    rejected_data_points: i64::MAX,
+                    error_message: String::from("backend warning"),
+                }),
+            };
+            let json = serde_json::to_value(&response).expect("serialization must succeed");
+            assert_eq!(
+                json["partialSuccess"]["rejectedDataPoints"],
+                "9223372036854775807"
+            );
+
+            let encoded = serde_json::to_string(&response).expect("serialization must succeed");
+            let decoded: ExportMetricsServiceResponse =
+                serde_json::from_str(&encoded).expect("round-trip deserialization must succeed");
+            assert_eq!(decoded, response);
+        }
+
+        #[test]
+        fn reject_invalid_partial_success_rejected_data_points() {
+            for json in [
+                r#"{"partialSuccess":{"rejectedDataPoints":""}}"#,
+                r#"{"partialSuccess":{"rejectedDataPoints":"9223372036854775808"}}"#,
+                r#"{"partialSuccess":{"rejectedDataPoints":9223372036854775808}}"#,
+                r#"{"partialSuccess":{"rejectedDataPoints":"invalid"}}"#,
+                r#"{"partialSuccess":{"rejectedDataPoints":true}}"#,
+                r#"{"partialSuccess":{"rejectedDataPoints":1.5}}"#,
+            ] {
+                assert!(
+                    serde_json::from_str::<ExportMetricsServiceResponse>(json).is_err(),
+                    "expected error for {json}"
+                );
+            }
+        }
     }
 
     #[cfg(feature = "profiles")]
@@ -1684,6 +1873,67 @@ mod json_serde {
 
             assert_eq!(partial_success.rejected_profiles, 1);
             assert!(partial_success.error_message.is_empty());
+        }
+
+        #[test]
+        fn deserialize_partial_success_with_string_rejected_profiles() {
+            for (json, expected_count, expected_error) in [
+                (
+                    r#"{"partialSuccess":{"rejectedProfiles":"1","errorMessage":"backend warning"}}"#,
+                    1_i64,
+                    "backend warning",
+                ),
+                (
+                    r#"{"partialSuccess":{"rejectedProfiles":"9223372036854775807"}}"#,
+                    i64::MAX,
+                    "",
+                ),
+            ] {
+                let response: ExportProfilesServiceResponse =
+                    serde_json::from_str(json).expect("string-encoded int64 must deserialize");
+                let partial_success = response
+                    .partial_success
+                    .expect("partial success must be present");
+                assert_eq!(partial_success.rejected_profiles, expected_count, "{json}");
+                assert_eq!(partial_success.error_message, expected_error, "{json}");
+            }
+        }
+
+        #[test]
+        fn serialize_partial_success_encodes_rejected_profiles_as_string() {
+            let response = ExportProfilesServiceResponse {
+                partial_success: Some(ExportProfilesPartialSuccess {
+                    rejected_profiles: i64::MAX,
+                    error_message: String::from("backend warning"),
+                }),
+            };
+            let json = serde_json::to_value(&response).expect("serialization must succeed");
+            assert_eq!(
+                json["partialSuccess"]["rejectedProfiles"],
+                "9223372036854775807"
+            );
+
+            let encoded = serde_json::to_string(&response).expect("serialization must succeed");
+            let decoded: ExportProfilesServiceResponse =
+                serde_json::from_str(&encoded).expect("round-trip deserialization must succeed");
+            assert_eq!(decoded, response);
+        }
+
+        #[test]
+        fn reject_invalid_partial_success_rejected_profiles() {
+            for json in [
+                r#"{"partialSuccess":{"rejectedProfiles":""}}"#,
+                r#"{"partialSuccess":{"rejectedProfiles":"9223372036854775808"}}"#,
+                r#"{"partialSuccess":{"rejectedProfiles":9223372036854775808}}"#,
+                r#"{"partialSuccess":{"rejectedProfiles":"invalid"}}"#,
+                r#"{"partialSuccess":{"rejectedProfiles":true}}"#,
+                r#"{"partialSuccess":{"rejectedProfiles":1.5}}"#,
+            ] {
+                assert!(
+                    serde_json::from_str::<ExportProfilesServiceResponse>(json).is_err(),
+                    "expected error for {json}"
+                );
+            }
         }
     }
 

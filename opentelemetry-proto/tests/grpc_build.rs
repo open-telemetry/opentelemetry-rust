@@ -153,6 +153,11 @@ fn build_tonic() {
         // `as_int` is an sfixed64 member of the value oneofs, written as a string in OTLP/JSON.
         "metrics.v1.NumberDataPoint.value.as_int",
         "metrics.v1.Exemplar.value.as_int",
+        // `rejected_*` fields are int64 counts, encoded as decimal strings in OTLP/JSON.
+        "collector.trace.v1.ExportTracePartialSuccess.rejected_spans",
+        "collector.logs.v1.ExportLogsPartialSuccess.rejected_log_records",
+        "collector.metrics.v1.ExportMetricsPartialSuccess.rejected_data_points",
+        "collector.profiles.v1development.ExportProfilesPartialSuccess.rejected_profiles",
     ] {
         builder = builder
             .field_attribute(path, "#[cfg_attr(feature = \"with-serde\", serde(serialize_with = \"crate::proto::serializers::serialize_i64_to_string\", deserialize_with = \"crate::proto::serializers::deserialize_string_to_i64\"))]")

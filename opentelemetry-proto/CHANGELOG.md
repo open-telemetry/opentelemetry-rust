@@ -12,6 +12,9 @@
 - **Bug fix**: Accept OTLP/JSON `entityRefs` entries that omit empty fields such as
   `descriptionKeys` instead of rejecting the entire request
   ([#3866](https://github.com/open-telemetry/opentelemetry-rust/issues/3866)).
+- **Bug fix**: Encode `int64` rejection counts (`rejectedSpans`, `rejectedLogRecords`,
+  `rejectedDataPoints`, `rejectedProfiles`) in OTLP/JSON partial-success responses as decimal
+  strings and accept both strings and numbers when decoding.
 
 ## 0.33.1
 
