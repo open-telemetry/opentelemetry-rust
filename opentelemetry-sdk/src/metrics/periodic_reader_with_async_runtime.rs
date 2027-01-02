@@ -110,10 +110,11 @@ where
     }
 
     /// Create a [PeriodicReader] with the given config.
-    pub fn build(self) -> PeriodicReader<E> {
+    pub fn build(self) -> PeriodicReader<E, RT> {
         let (message_sender, message_receiver) = mpsc::channel(256);
+        let runtime = self.runtime.clone();
 
-        let worker = move |reader: &PeriodicReader<E>| {
+        let worker = move |reader: &PeriodicReader<E, RT>| {
             let runtime = self.runtime.clone();
             let reader = reader.clone();
             self.runtime.spawn(async move {
@@ -148,6 +149,7 @@ where
                 is_shutdown: false,
                 sdk_producer_or_worker: ProducerOrWorker::Worker(Box::new(worker)),
             })),
+            runtime,
         }
     }
 }
@@ -190,40 +192,39 @@ where
 /// # drop(reader);
 /// # }
 /// ```
-pub struct PeriodicReader<E: PushMetricExporter> {
+pub struct PeriodicReader<E: PushMetricExporter, R: Runtime> {
     exporter: Arc<E>,
-    inner: Arc<Mutex<PeriodicReaderInner<E>>>,
+    inner: Arc<Mutex<PeriodicReaderInner<E, R>>>,
+    runtime: R,
 }
 
-impl<E: PushMetricExporter> Clone for PeriodicReader<E> {
+impl<E: PushMetricExporter, R: Runtime> Clone for PeriodicReader<E, R> {
     fn clone(&self) -> Self {
         Self {
             exporter: Arc::clone(&self.exporter),
             inner: Arc::clone(&self.inner),
+            runtime: self.runtime.clone(),
         }
     }
 }
 
-impl<E: PushMetricExporter> PeriodicReader<E> {
+impl<E: PushMetricExporter, R: Runtime> PeriodicReader<E, R> {
     /// Configuration options for a periodic reader
-    pub fn builder<RT>(exporter: E, runtime: RT) -> PeriodicReaderBuilder<E, RT>
-    where
-        RT: Runtime,
-    {
+    pub fn builder(exporter: E, runtime: R) -> PeriodicReaderBuilder<E, R> {
         PeriodicReaderBuilder::new(exporter, runtime)
     }
 }
 
-impl<E: PushMetricExporter> fmt::Debug for PeriodicReader<E> {
+impl<E: PushMetricExporter, R: Runtime> fmt::Debug for PeriodicReader<E, R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PeriodicReader").finish()
     }
 }
 
-struct PeriodicReaderInner<E: PushMetricExporter> {
+struct PeriodicReaderInner<E: PushMetricExporter, R: Runtime> {
     message_sender: mpsc::Sender<Message>,
     is_shutdown: bool,
-    sdk_producer_or_worker: ProducerOrWorker<E>,
+    sdk_producer_or_worker: ProducerOrWorker<E, R>,
 }
 
 #[derive(Debug)]
@@ -239,14 +240,14 @@ enum Message {
     },
 }
 
-enum ProducerOrWorker<E: PushMetricExporter> {
+enum ProducerOrWorker<E: PushMetricExporter, R: Runtime> {
     Producer(Weak<dyn SdkProducer>),
     #[allow(clippy::type_complexity)]
-    Worker(Box<dyn FnOnce(&PeriodicReader<E>) + Send + Sync>),
+    Worker(Box<dyn FnOnce(&PeriodicReader<E, R>) + Send + Sync>),
 }
 
 struct PeriodicReaderWorker<E: PushMetricExporter, RT: Runtime> {
-    reader: PeriodicReader<E>,
+    reader: PeriodicReader<E, RT>,
     timeout: Option<Duration>,
     runtime: RT,
     rm: ResourceMetrics,
@@ -353,7 +354,7 @@ impl<E: PushMetricExporter, RT: Runtime> PeriodicReaderWorker<E, RT> {
     }
 }
 
-impl<E: PushMetricExporter> MetricReader for PeriodicReader<E> {
+impl<E: PushMetricExporter, R: Runtime> MetricReader for PeriodicReader<E, R> {
     fn register_pipeline(&self, pipeline: Weak<Pipeline>) {
         let mut inner = match self.inner.lock() {
             Ok(guard) => guard,
@@ -414,7 +415,8 @@ impl<E: PushMetricExporter> MetricReader for PeriodicReader<E> {
 
         drop(inner); // don't hold lock when blocking on future
 
-        futures_executor::block_on(receiver)
+        self.runtime
+            .block_on(receiver)
             .map_err(|err| OTelSdkError::InternalFailure(err.to_string()))
             .and_then(|res| res)
     }
@@ -439,7 +441,9 @@ impl<E: PushMetricExporter> MetricReader for PeriodicReader<E> {
             .map_err(|e| OTelSdkError::InternalFailure(e.to_string()))?;
         drop(inner); // don't hold lock when blocking on future
 
-        let shutdown_result = futures_executor::block_on(receiver)
+        let shutdown_result = self
+            .runtime
+            .block_on(receiver)
             .map_err(|err| OTelSdkError::InternalFailure(err.to_string()))?;
 
         // Acquire the lock again to set the shutdown flag
@@ -464,20 +468,14 @@ impl<E: PushMetricExporter> MetricReader for PeriodicReader<E> {
     }
 }
 
-#[cfg(all(
-    test,
-    feature = "testing",
-    any(feature = "rt-tokio", feature = "rt-tokio-current-thread")
-))]
+#[cfg(all(test, feature = "testing", feature = "rt-tokio"))]
 mod tests {
     use super::PeriodicReader;
     use crate::error::{OTelSdkError, OTelSdkResult};
     use crate::metrics::data::{AggregatedMetrics, MetricData};
     use crate::metrics::exporter::PushMetricExporter;
-    #[cfg(feature = "rt-tokio")]
     use crate::metrics::reader::MetricReader;
     use crate::metrics::Temporality;
-    #[cfg(feature = "rt-tokio")]
     use crate::Resource;
     use crate::{
         metrics::data::ResourceMetrics, metrics::InMemoryMetricExporter, metrics::SdkMeterProvider,
@@ -488,7 +486,6 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    #[cfg(feature = "rt-tokio")]
     fn zero_interval_uses_default_and_zero_timeout_means_no_timeout() {
         temp_env::with_vars(
             [
@@ -505,52 +502,26 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "rt-tokio-current-thread")]
-    fn collection_triggered_by_interval_tokio_current() {
-        collection_triggered_by_interval_helper(runtime::TokioCurrentThread);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    #[cfg(feature = "rt-tokio")]
-    async fn collection_triggered_by_interval_from_tokio_multi_one_thread_on_runtime_tokio() {
-        collection_triggered_by_interval_helper(runtime::Tokio);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[cfg(feature = "rt-tokio")]
-    async fn collection_triggered_by_interval_from_tokio_multi_two_thread_on_runtime_tokio() {
+    fn collection_triggered_by_interval_tokio() {
         collection_triggered_by_interval_helper(runtime::Tokio);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    #[cfg(feature = "rt-tokio-current-thread")]
-    async fn collection_triggered_by_interval_from_tokio_multi_one_thread_on_runtime_tokio_current()
-    {
-        collection_triggered_by_interval_helper(runtime::TokioCurrentThread);
+    async fn collection_triggered_by_interval_from_tokio_multi_one_thread() {
+        collection_triggered_by_interval_helper(runtime::Tokio);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[cfg(feature = "rt-tokio-current-thread")]
-    async fn collection_triggered_by_interval_from_tokio_multi_two_thread_on_runtime_tokio_current()
-    {
-        collection_triggered_by_interval_helper(runtime::TokioCurrentThread);
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    #[ignore = "See issue https://github.com/open-telemetry/opentelemetry-rust/issues/2056"]
-    #[cfg(feature = "rt-tokio")]
-    async fn collection_triggered_by_interval_from_tokio_current_on_runtime_tokio() {
+    async fn collection_triggered_by_interval_from_tokio_multi_two_thread() {
         collection_triggered_by_interval_helper(runtime::Tokio);
     }
 
     #[tokio::test(flavor = "current_thread")]
-    #[cfg(feature = "rt-tokio-current-thread")]
-    async fn collection_triggered_by_interval_from_tokio_current_on_runtime_tokio_current() {
-        collection_triggered_by_interval_helper(runtime::TokioCurrentThread);
+    async fn collection_triggered_by_interval_from_tokio_current_thread() {
+        collection_triggered_by_interval_helper(runtime::Tokio);
     }
 
     #[test]
-    #[cfg(feature = "rt-tokio")]
     fn unregistered_collect() {
         // Arrange
         let exporter = InMemoryMetricExporter::default();
@@ -570,7 +541,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "rt-tokio")]
     fn first_collection_happens_after_one_interval() {
         use std::future::Future;
         use std::sync::{Arc, Mutex};
@@ -592,6 +562,14 @@ mod tests {
                 F: Future<Output = ()> + Send + 'static,
             {
                 std::thread::spawn(move || futures_executor::block_on(future));
+            }
+
+            fn block_on<F, T>(&self, future: F) -> T
+            where
+                F: Future<Output = T> + Send,
+                T: Send,
+            {
+                futures_executor::block_on(future)
             }
 
             fn delay(&self, duration: Duration) -> impl Future<Output = ()> + Send + 'static {
@@ -671,7 +649,6 @@ mod tests {
             .recv()
             .expect("message should be available in channel, indicating a collection occurred");
     }
-
     #[derive(Debug, Default)]
     struct TokioMetricExporter {
         inner: InMemoryMetricExporter,
@@ -721,7 +698,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[cfg(feature = "rt-tokio")]
     async fn test_periodic_reader_tokio_multithread_explicit_flush_and_shutdown() {
         if crate::testing::run_in_subprocess() {
             return;
@@ -748,7 +724,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    #[cfg(feature = "rt-tokio-current-thread")]
     async fn test_periodic_reader_tokio_current_thread_runtime() {
         if crate::testing::run_in_subprocess() {
             return;
@@ -756,7 +731,7 @@ mod tests {
 
         let exporter = TokioMetricExporter::default();
         let exported_metrics = exporter.inner.clone();
-        let reader = PeriodicReader::builder(exporter, runtime::TokioCurrentThread)
+        let reader = PeriodicReader::builder(exporter, runtime::Tokio)
             .with_interval(Duration::from_secs(3600))
             .build();
         let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
@@ -772,5 +747,16 @@ mod tests {
         counter.add(2, &[]);
         meter_provider.shutdown().expect("shutdown should succeed");
         assert_exported_counter_values(&exported_metrics, &[1, 3]);
+    }
+
+    /// Regression test for https://github.com/open-telemetry/opentelemetry-rust/issues/2802
+    #[tokio::test]
+    async fn shutdown_does_not_deadlock_on_current_thread_tokio_runtime() {
+        let exporter = InMemoryMetricExporter::default();
+        let reader = PeriodicReader::builder(exporter.clone(), runtime::Tokio)
+            .with_interval(std::time::Duration::from_secs(10))
+            .build();
+        let meter_provider = SdkMeterProvider::builder().with_reader(reader).build();
+        meter_provider.shutdown().expect("shutdown should succeed");
     }
 }

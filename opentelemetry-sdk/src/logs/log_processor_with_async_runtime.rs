@@ -42,6 +42,7 @@ enum BatchMessage {
 /// them at a pre-configured interval.
 pub struct BatchLogProcessor<R: RuntimeChannel> {
     message_sender: R::Sender<BatchMessage>,
+    runtime: R,
 
     // Track dropped logs - we'll log this at shutdown
     dropped_logs_count: AtomicUsize,
@@ -82,7 +83,8 @@ impl<R: RuntimeChannel> LogProcessor for BatchLogProcessor<R> {
             .try_send(BatchMessage::Flush(Some(res_sender)))
             .map_err(|err| OTelSdkError::InternalFailure(format!("{err:?}")))?;
 
-        futures_executor::block_on(res_receiver)
+        self.runtime
+            .block_on(res_receiver)
             .map_err(|err| OTelSdkError::InternalFailure(format!("{err:?}")))
             .and_then(std::convert::identity)
     }
@@ -103,7 +105,8 @@ impl<R: RuntimeChannel> LogProcessor for BatchLogProcessor<R> {
             .try_send(BatchMessage::Shutdown(res_sender))
             .map_err(|err| OTelSdkError::InternalFailure(format!("{err:?}")))?;
 
-        futures_executor::block_on(res_receiver)
+        self.runtime
+            .block_on(res_receiver)
             .map_err(|err| OTelSdkError::InternalFailure(format!("{err:?}")))
             .and_then(std::convert::identity)
     }
@@ -207,6 +210,7 @@ impl<R: RuntimeChannel> BatchLogProcessor<R> {
         // Return batch processor with link to worker
         BatchLogProcessor {
             message_sender,
+            runtime,
             dropped_logs_count: AtomicUsize::new(0),
             max_queue_size: config.max_queue_size,
         }
@@ -306,7 +310,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    #[cfg(any(feature = "rt-tokio", feature = "rt-tokio-current-thread"))]
+    #[cfg(feature = "rt-tokio")]
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[derive(Debug, Clone)]
@@ -551,13 +555,13 @@ mod tests {
         );
     }
 
-    #[cfg(any(feature = "rt-tokio", feature = "rt-tokio-current-thread"))]
+    #[cfg(feature = "rt-tokio")]
     #[derive(Debug, Default)]
     struct TokioLogExporter {
         export_count: Arc<AtomicUsize>,
     }
 
-    #[cfg(any(feature = "rt-tokio", feature = "rt-tokio-current-thread"))]
+    #[cfg(feature = "rt-tokio")]
     impl LogExporter for TokioLogExporter {
         async fn export(&self, batch: LogBatch<'_>) -> OTelSdkResult {
             let count = batch.len();
@@ -856,42 +860,14 @@ mod tests {
             processor.shutdown().expect("shutdown should succeed");
             assert_eq!(export_count.load(Ordering::SeqCst), 2);
         }
-    }
-
-    #[cfg(feature = "rt-tokio-current-thread")]
-    mod rt_tokio_current_thread {
-        use super::*;
-        use crate::logs::log_processor_with_async_runtime::BatchLogProcessor;
-        use crate::logs::InMemoryLogExporterBuilder;
-        use crate::runtime;
 
         #[tokio::test(flavor = "current_thread")]
         async fn test_batch_log_processor_shutdown_under_async_runtime_current_flavor_multi_thread()
         {
             let exporter = InMemoryLogExporterBuilder::default().build();
-            let processor = BatchLogProcessor::new(
-                exporter.clone(),
-                BatchConfig::default(),
-                runtime::TokioCurrentThread,
-            );
+            let processor =
+                BatchLogProcessor::new(exporter.clone(), BatchConfig::default(), runtime::Tokio);
 
-            processor.shutdown().unwrap();
-        }
-
-        #[tokio::test(flavor = "current_thread")]
-        #[ignore = "See issue https://github.com/open-telemetry/opentelemetry-rust/issues/1968"]
-        async fn test_batch_log_processor_with_async_runtime_shutdown_under_async_runtime_current_flavor_multi_thread(
-        ) {
-            let exporter = InMemoryLogExporterBuilder::default().build();
-            let processor = BatchLogProcessor::new(
-                exporter.clone(),
-                BatchConfig::default(),
-                runtime::TokioCurrentThread,
-            );
-
-            //
-            // deadlock happens in shutdown with tokio current_thread runtime
-            //
             processor.shutdown().unwrap();
         }
 
@@ -899,11 +875,8 @@ mod tests {
         async fn test_batch_log_processor_shutdown_with_async_runtime_current_flavor_current_thread(
         ) {
             let exporter = InMemoryLogExporterBuilder::default().build();
-            let processor = BatchLogProcessor::new(
-                exporter.clone(),
-                BatchConfig::default(),
-                runtime::TokioCurrentThread,
-            );
+            let processor =
+                BatchLogProcessor::new(exporter.clone(), BatchConfig::default(), runtime::Tokio);
             processor.shutdown().unwrap();
         }
 
@@ -911,11 +884,8 @@ mod tests {
         async fn test_batch_log_processor_rt_shutdown_with_async_runtime_current_flavor_current_thread(
         ) {
             let exporter = InMemoryLogExporterBuilder::default().build();
-            let processor = BatchLogProcessor::new(
-                exporter.clone(),
-                BatchConfig::default(),
-                runtime::TokioCurrentThread,
-            );
+            let processor =
+                BatchLogProcessor::new(exporter.clone(), BatchConfig::default(), runtime::Tokio);
 
             processor.shutdown().unwrap();
         }
@@ -924,11 +894,8 @@ mod tests {
         async fn test_batch_log_processor_rt_shutdown_with_async_runtime_multi_flavor_current_thread(
         ) {
             let exporter = InMemoryLogExporterBuilder::default().build();
-            let processor = BatchLogProcessor::new(
-                exporter.clone(),
-                BatchConfig::default(),
-                runtime::TokioCurrentThread,
-            );
+            let processor =
+                BatchLogProcessor::new(exporter.clone(), BatchConfig::default(), runtime::Tokio);
 
             processor.shutdown().unwrap();
         }
@@ -946,7 +913,7 @@ mod tests {
                 .with_max_queue_size(2048)
                 .with_max_export_batch_size(512)
                 .build();
-            let processor = BatchLogProcessor::new(exporter, config, runtime::TokioCurrentThread);
+            let processor = BatchLogProcessor::new(exporter, config, runtime::Tokio);
 
             let mut record = SdkLogRecord::new();
             let instrumentation = InstrumentationScope::default();

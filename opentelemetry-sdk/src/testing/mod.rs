@@ -10,7 +10,7 @@ pub mod metrics;
 #[cfg(all(
     test,
     feature = "testing",
-    any(feature = "rt-tokio", feature = "rt-tokio-current-thread"),
+    feature = "rt-tokio",
     any(
         feature = "experimental_trace_batch_span_processor_with_async_runtime",
         feature = "experimental_logs_batch_log_processor_with_async_runtime",
