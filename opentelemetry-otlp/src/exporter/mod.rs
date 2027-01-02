@@ -160,6 +160,16 @@ pub(crate) fn read_env_var(name: &str) -> Result<Option<String>, ExporterBuildEr
     }
 }
 
+/// Reads a signal-specific environment variable, falling back to its generic
+/// counterpart. An empty value is treated the same as an unset variable.
+#[cfg(any(feature = "grpc-tonic", feature = "http-proto", feature = "http-json"))]
+pub(crate) fn read_signal_env_var(signal_var: &str, generic_var: &str) -> Option<String> {
+    [signal_var, generic_var]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+}
+
 #[cfg(any(feature = "grpc-tonic", feature = "http-proto", feature = "http-json"))]
 pub(crate) fn read_enum_env_var(name: &str) -> Option<String> {
     match std::env::var(name) {
@@ -296,13 +306,8 @@ fn resolve_compression_from_env<T>(
 /// Per the spec, this only applies to gRPC connections.
 #[cfg(feature = "grpc-tonic")]
 pub(crate) fn resolve_insecure(signal_insecure_var: &str) -> bool {
-    let value = std::env::var(signal_insecure_var)
-        .ok()
-        .or_else(|| std::env::var(OTEL_EXPORTER_OTLP_INSECURE).ok());
-    match value {
-        Some(val) => val.eq_ignore_ascii_case("true"),
-        None => false,
-    }
+    read_signal_env_var(signal_insecure_var, OTEL_EXPORTER_OTLP_INSECURE)
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"))
 }
 
 /// Returns the default protocol based on enabled features.
@@ -1046,6 +1051,21 @@ mod tests {
                 assert!(insecure);
             });
         });
+    }
+
+    #[cfg(all(feature = "grpc-tonic", feature = "trace"))]
+    #[test]
+    fn test_resolve_insecure_treats_empty_signal_env_as_unset() {
+        run_env_test(
+            vec![
+                (crate::OTEL_EXPORTER_OTLP_TRACES_INSECURE, ""),
+                (super::OTEL_EXPORTER_OTLP_INSECURE, "true"),
+            ],
+            || {
+                let insecure = super::resolve_insecure(crate::OTEL_EXPORTER_OTLP_TRACES_INSECURE);
+                assert!(insecure);
+            },
+        );
     }
 
     #[cfg(all(feature = "grpc-tonic", feature = "trace"))]
