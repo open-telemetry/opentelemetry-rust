@@ -20,7 +20,6 @@ use opentelemetry_sdk::trace::SpanData;
 #[cfg(feature = "http-proto")]
 use prost::Message;
 use std::collections::HashMap;
-use std::env;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -291,8 +290,8 @@ impl HttpExporterBuilder {
             .collect();
 
         // read headers from env var - signal specific env var is preferred over general
-        if let Ok(input) =
-            env::var(signal_http_headers_var).or_else(|_| env::var(OTEL_EXPORTER_OTLP_HEADERS))
+        if let Some(input) =
+            super::read_signal_env_var(signal_http_headers_var, OTEL_EXPORTER_OTLP_HEADERS)
         {
             add_header_from_string(&input, &mut headers);
         }
@@ -1225,6 +1224,36 @@ mod tests {
                 .clone()
                 .expect("headers should always be Some"),
             expected_headers,
+        );
+    }
+
+    #[cfg(feature = "trace")]
+    #[test]
+    fn test_build_client_treats_empty_signal_headers_env_as_unset() {
+        use export_body_tests::MockHttpClient;
+
+        run_env_test(
+            vec![
+                (crate::OTEL_EXPORTER_OTLP_TRACES_HEADERS, ""),
+                (crate::OTEL_EXPORTER_OTLP_HEADERS, "k1=v1"),
+            ],
+            || {
+                let client = HttpExporterBuilder::default()
+                    .with_http_client(MockHttpClient)
+                    .build_client(
+                        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+                        "/v1/traces",
+                        crate::OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
+                        crate::OTEL_EXPORTER_OTLP_TRACES_HEADERS,
+                        crate::OTEL_EXPORTER_OTLP_TRACES_COMPRESSION,
+                        crate::OTEL_EXPORTER_OTLP_TRACES_PROTOCOL,
+                    )
+                    .unwrap();
+                assert_eq!(
+                    client.headers.get(&http::HeaderName::from_static("k1")),
+                    Some(&http::HeaderValue::from_static("v1"))
+                );
+            },
         );
     }
 

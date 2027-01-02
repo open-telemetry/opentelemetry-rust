@@ -8,6 +8,11 @@
   [RUSTSEC-2026-0391](https://rustsec.org/advisories/RUSTSEC-2026-0391).
   The `zstd-http` feature does not use the affected functions.
 
+- Treat empty signal-specific `OTEL_EXPORTER_OTLP_<SIGNAL>_HEADERS` and
+  `OTEL_EXPORTER_OTLP_<SIGNAL>_INSECURE` environment variables as unset, so
+  the generic `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_INSECURE`
+  values are used instead of being ignored.
+
 ## 0.33.1
 
 Released 2026-Oct-08

@@ -1,4 +1,3 @@
-use std::env;
 use std::fmt::{Debug, Formatter};
 use std::str::FromStr;
 
@@ -606,8 +605,7 @@ fn parse_headers_from_env(signal_headers_var: &str) -> (HeaderMap, Vec<String>) 
     let mut headers = Vec::new();
 
     (
-        env::var(signal_headers_var)
-            .or_else(|_| env::var(OTEL_EXPORTER_OTLP_HEADERS))
+        super::read_signal_env_var(signal_headers_var, OTEL_EXPORTER_OTLP_HEADERS)
             .map(|input| {
                 parse_header_string(&input)
                     .filter_map(|(key, value)| {
@@ -1021,6 +1019,25 @@ mod tests {
 
                 assert_eq!(
                     super::parse_headers_from_env("EMPTY_ENV").0,
+                    HeaderMap::from_iter([(
+                        HeaderName::from_static("k3"),
+                        HeaderValue::from_static("v3")
+                    )])
+                );
+            },
+        )
+    }
+
+    #[test]
+    fn test_parse_headers_from_env_treats_empty_signal_env_as_unset() {
+        run_env_test(
+            vec![
+                (OTEL_EXPORTER_OTLP_TRACES_HEADERS, ""),
+                (OTEL_EXPORTER_OTLP_HEADERS, "k3=v3"),
+            ],
+            || {
+                assert_eq!(
+                    super::parse_headers_from_env(OTEL_EXPORTER_OTLP_TRACES_HEADERS).0,
                     HeaderMap::from_iter([(
                         HeaderName::from_static("k3"),
                         HeaderValue::from_static("v3")
